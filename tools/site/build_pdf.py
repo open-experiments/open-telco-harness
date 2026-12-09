@@ -52,7 +52,7 @@ FACTS_FILE = ROOT / "data/facts-check.yaml"
 PDF_NAME = "otel-telco-blueprints-proposal.pdf"
 DEFAULT_OUT = ROOT / "site/proposal" / PDF_NAME
 SITE_URL = "https://ravisharma5.github.io/otel-telco-blueprints/"
-DOC_TITLE = "OTel Telco Production Blueprints"
+DOC_TITLE = "Open Telco (OTel) Production Blueprints"
 # A URL with a scheme (https:, mailto:, data:, ...).
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 COMMENT = re.compile(r"<!--.*?-->", re.S)

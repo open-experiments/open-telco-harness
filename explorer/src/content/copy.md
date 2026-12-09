@@ -2,8 +2,8 @@
 # Every explorer UI string lives here, so Vale lints it. Keys named buttons,
 # headings, or notes carry word limits (4, 8, and 25) enforced by a test.
 site:
-  name: OTel Telco Blueprints
-  home_title: "OTel Telco Blueprints: telecom AI use cases in production"
+  name: Open Telco (OTel) Blueprints
+  home_title: "Open Telco (OTel) Blueprints: telecom AI use cases in production"
   skip_link: Skip to content
   repo_url: https://github.com/ravisharma5/otel-telco-blueprints
 nav:

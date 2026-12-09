@@ -396,7 +396,7 @@ def test_home_title_and_lang(explorer_dist):
     html = tree.root.find_all(lambda n: n.tag == "html")[0]
     assert html.attrs.get("lang") == "en"
     title = tree.root.find_all(lambda n: n.tag == "title")[0].text()
-    assert title == "OTel Telco Blueprints: telecom AI use cases in production"
+    assert title == "Open Telco (OTel) Blueprints: telecom AI use cases in production"
 
 
 @pytest.mark.site_output

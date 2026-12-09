@@ -4,7 +4,7 @@ doc_status: done
 clarity_reviewed: "2026-12-06"
 ---
 
-# Proposal: running OTel models in production
+# Proposal: running Open Telco (OTel) models in production
 
 <!-- generated:facts-stamp start -->
 

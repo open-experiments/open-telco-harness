@@ -1,10 +1,10 @@
 ---
-title: "OTel Telco Production Blueprints"
+title: "Open Telco (OTel) Production Blueprints"
 doc_status: done
 clarity_reviewed: "2026-11-14"
 ---
 
-# OTel Telco Production Blueprints
+# Open Telco (OTel) Production Blueprints
 
 ## At a glance
 

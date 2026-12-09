@@ -17,7 +17,7 @@ clarity_reviewed: "2026-11-10"
 
 ## The naming rule
 
-"OTel" means the OTel model family: the GSMA/AT&T open telecom models (LLM, embedding, reranker, safety, decision, classification). Always write tracing, metrics, and logs instrumentation as "OpenTelemetry" in full. The Vale rule `Blueprints.OTelTracing` fails the lint when "OTel" means tracing.
+"OTel" (Open Telco) means the OTel model family: the GSMA/AT&T open telecom models (LLM, embedding, reranker, safety, decision, classification). Always write tracing, metrics, and logs instrumentation as "OpenTelemetry" in full. The Vale rule `Blueprints.OTelTracing` fails the lint when "OTel" means tracing.
 
 | Write | Don't write |
 |---|---|

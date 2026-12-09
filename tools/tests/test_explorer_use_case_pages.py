@@ -168,7 +168,7 @@ def test_one_page_per_use_case(explorer_dist, data):
     for uc in data["use_cases"]:
         tree = _page(explorer_dist, uc)
         title = tree.root.find_all(lambda n: n.tag == "title")[0].text()
-        assert title == f"{uc['title']} · OTel Telco Blueprints"
+        assert title == f"{uc['title']} · Open Telco (OTel) Blueprints"
         h1 = tree.root.find_all(lambda n: n.tag == "h1")
         assert len(h1) == 1 and h1[0].text() == uc["title"]
 

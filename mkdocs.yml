@@ -2,7 +2,7 @@
 # Pages come from site-src/ plus framework/, architecture/, platform/,
 # proposal/, and catalog/ (added in place by tools/site/hooks.py, which publishes catalog/ under
 # recipes/). Every page needs a nav line. The explorer owns the home page.
-site_name: OTel Telco Production Blueprints
+site_name: Open Telco (OTel) Production Blueprints
 site_url: https://ravisharma5.github.io/otel-telco-blueprints/
 # No repo_url: Material's repo widget fetches stats from api.github.com. The
 # GitHub link sits in extra.social instead (a plain link, no request).
