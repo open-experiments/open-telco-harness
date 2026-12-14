@@ -8,8 +8,10 @@ DA006: a JSON example in Model call does not match its contract. A request
        (an object with "model" and none of the response keys) is matched to a
        contract through its model name; its step lead-in (`slot`: `POST /path`)
        must name the contract's slot and path. Field rules are checked per
-       fence: required, forbidden, fixed (0 and false differ; a `<...>`
-       placeholder never stands in for a fixed value), and unknown fields. Prompt templates are checked line by line: fixed lines exactly,
+       fence: required (null, "", [] and {} count as missing), forbidden,
+       fixed (0 and false differ; a `<...>` placeholder never stands in for a
+       fixed value), and unknown fields. Each chat message needs a known role
+       and content or tool calls. Prompt templates are checked line by line: fixed lines exactly,
        page text by shape only. Every other fence except tool results and
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
@@ -85,9 +87,14 @@ def _segments(path: str) -> list[tuple[str, bool]]:
 
 
 def _missing(node, segs) -> bool:
-    """True when the path is absent from `node` or from any array element on it."""
-    if not segs or is_placeholder(node):
+    """True when the path is absent from `node` or from any array element on it.
+
+    A leaf that is null, "", [] or {} counts as absent; 0 and false do not.
+    """
+    if is_placeholder(node):
         return False
+    if not segs:
+        return _empty(node)
     key, is_array = segs[0]
     if not isinstance(node, dict) or key not in node:
         return True
@@ -99,6 +106,33 @@ def _missing(node, segs) -> bool:
     if not isinstance(value, list) or not value:
         return True
     return any(_missing(item, segs[1:]) for item in value)
+
+
+def _empty(value) -> bool:
+    return value is None or (isinstance(value, (str, list, dict)) and not value)
+
+
+MESSAGE_ROLES = ("system", "user", "assistant", "tool")
+
+
+def _message_problems(messages) -> list[str]:
+    """Each chat message is an object with a known role and content or tool calls, or a placeholder."""
+    if not isinstance(messages, list) or is_placeholder(messages):
+        return []
+    out = []
+    for i, m in enumerate(messages):
+        if is_placeholder(m):
+            continue
+        if not isinstance(m, dict):
+            out.append(f"messages[{i}] must be an object with role and content, or a placeholder")
+            continue
+        role = m.get("role")
+        if role not in MESSAGE_ROLES:
+            out.append(f"messages[{i}] role {json.dumps(role)} must be one of {', '.join(MESSAGE_ROLES)}")
+        calls = m.get("tool_calls")
+        if _empty(m.get("content")) and (_empty(calls) or not isinstance(calls, list)):
+            out.append(f"messages[{i}] needs content or tool_calls")
+    return out
 
 
 def _values(node, segs):
@@ -198,6 +232,8 @@ def field_problems(body, rules: list[dict], model_alias: str | None = None) -> l
         segs = _segments(path)
         if rule == "required" and _missing(body, segs):
             out.append(f"missing {path}")
+        elif rule == "required" and path == "messages":
+            out += _message_problems(body.get("messages"))
         elif rule == "forbidden" and any(True for _ in _values(body, segs)):
             out.append(f"forbidden field {path}")
         elif rule == "fixed":

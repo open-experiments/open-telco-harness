@@ -233,6 +233,53 @@ def test_accepts_placeholder_on_required_field():
     assert fields(body, "decision@2.0") == []
 
 
+def test_bite_empty_required_value():
+    for empty in ([], "", None):
+        for cid, alias in (("llm-large@2.0", "otel-llm"), ("llm-small@1.x", "otel-llm-small")):
+            problems = fields({"model": alias, "messages": empty}, cid)
+            assert any("missing messages" in p for p in problems), (cid, empty, problems)
+        for cid, body in (
+            ("embedding@1.x", {"model": "otel-embedding", "encoding_format": "float"}),
+            ("classification@1.x", {"model": "otel-classification"}),
+        ):
+            problems = fields(dict(body, input=empty), cid)
+            assert any("missing input" in p for p in problems), (cid, empty, problems)
+    rr = {"model": "otel-reranker", "query": "q", "documents": [], "top_n": 1}
+    assert any("missing documents" in p for p in fields(rr, "reranker@1.x")), rr
+
+
+def test_bite_null_response_leaves():
+    resp = decision_response()
+    choice = resp["choices"][0]
+    choice["message"]["content"] = None
+    choice["logprobs"]["content"][0]["token"] = None
+    problems = fields(resp, "decision@2.0", side="response")
+    assert any("message.content" in p for p in problems), problems
+    assert any("content[].token" in p for p in problems), problems
+
+
+def test_bite_bad_message_entries():
+    for bad, word in (({}, "role"), ({"role": "boss", "content": "hi"}, "role"), ({"role": "user"}, "content"), ("hi", "object")):
+        problems = fields({"model": "otel-llm", "messages": [bad]}, "llm-large@2.0")
+        assert any("messages[0]" in p and word in p for p in problems), (bad, problems)
+
+
+def test_accepts_message_entries():
+    call = {"id": "call-1", "type": "function", "function": {"name": "get", "arguments": "{}"}}
+    messages = [
+        {"role": "system", "content": "<the triage skill>"},
+        "<the messages from step 1>",
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "call-1", "content": '{"ok": true}'},
+    ]
+    assert fields({"model": "otel-llm", "messages": messages}, "llm-large@2.0") == []
+
+
+def test_accepts_zero_and_false_required_values():
+    rr = {"model": "otel-reranker", "query": "q", "documents": ["a"], "top_n": 0}
+    assert fields(rr, "reranker@1.x") == []
+
+
 def test_bite_empty_required_array():
     problems = fields({"choices": []}, "llm-large@2.0", side="response")
     assert any("choices[].message" in p for p in problems), problems
