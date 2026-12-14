@@ -41,6 +41,7 @@ DATA_SCHEMAS = {
     "flags.yaml": "serving-flags.schema.json",
     "setups.yaml": "serving-setups.schema.json",
     "pools.yaml": "serving-pools.schema.json",
+    "slot-contracts.yaml": "slot-contracts.schema.json",
 }
 SIZING_HEADER = ["Slot", "Precision", "Weights", "Hardware class"]
 MARKERS = ("sizing", "flags-per-slot", "setups", "setup-flags")
