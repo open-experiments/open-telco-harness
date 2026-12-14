@@ -202,11 +202,13 @@ Load adapters only at start, pinned by digest. Never enable runtime adapter load
 
 ### Slot contracts
 
-Every recipe's Model call follows these request and response contracts, which come from the model cards. No one has run them against a live server yet, so run your own acceptance tests on your server before you rely on them.
+Every recipe's model calls follow these request and response contracts. The `2.0` and `1.x` labels name the OTel generation of each slot's checkpoint. Only the 31B LLM and Decision use 2.0 checkpoints; Safety, the small LLM, Embedding, and Reranker use 1.0 checkpoints, and Classification has no versioned collection, so its label is `1.x`.
+
+The endpoints and response fields follow vLLM's [OpenAI-compatible](https://docs.vllm.ai/en/latest/serving/online_serving/) and [pooling](https://docs.vllm.ai/en/latest/models/pooling_models/) server APIs. The prompt templates, the Decision and Safety fixed parameters, and the abstain phrases follow the model cards. Run each contract against your own serving stack before a recipe relies on it, as the slot contract gate in [Sources and acceptance](#sources-and-acceptance) sets out.
 
 <!-- generated:slot-contracts start -->
 
-| Contract | Endpoint | Fixed parameters | The page supplies | Response fields | How the caller reads it |
+| Contract | Endpoint | Fixed parameters | Caller supplies | Response fields | How the caller reads it |
 |---|---|---|---|---|---|
 | LLM 2.0 | `POST /v1/chat/completions`, model `otel-llm` | None | `messages` | `choices[].message`, `choices[].index`, `choices[].finish_reason` | Read the reply message |
 | Small LLM 1.x | `POST /v1/chat/completions`, model `otel-llm-small` | None | `messages` | `choices[].message`, `choices[].index`, `choices[].finish_reason` | Read the reply message |
@@ -459,12 +461,17 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 37 | Red Hat AI Inference serves models on x86_64 CPUs from its CPU image with Podman, or as a standalone deployment on OpenShift | Red Hat guidance | [CPU inference guide](https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/getting_started/about-cpu-inference_getting-started) |
 | 38 | A quickstart deploys a small model with vLLM on CPU in OpenShift AI, with no GPU | Red Hat guidance | [CPU serving quickstart](https://github.com/rh-ai-quickstart/llm-cpu-serving) |
 | 39 | vLLM's Gemma 4 recipe lists the base Gemma 4 26B-A4B for Intel Xeon 6 CPUs on vLLM's CPU image, from two NUMA nodes up | project documentation | [vLLM Gemma 4 recipe](https://docs.vllm.ai/projects/recipes/en/latest/Google/Gemma4.html) |
+| 40 | vLLM's OpenAI-compatible server serves `/v1/chat/completions`, `/v1/completions`, and `/v1/embeddings` | project documentation | [vLLM online serving](https://docs.vllm.ai/en/latest/serving/online_serving/) |
+| 41 | vLLM's `/classify` endpoint returns an `index`, `label`, `probs`, and `num_classes` for each input | project documentation | [vLLM classification](https://docs.vllm.ai/en/latest/models/pooling_models/classify/) |
+| 42 | vLLM's `/rerank` endpoint serves a classification model with one output label and returns an `index` and `relevance_score` for each document | project documentation | [vLLM scoring](https://docs.vllm.ai/en/latest/models/pooling_models/scoring/) |
+| 43 | The Decision prompt template and fixed parameters, and the Safety prompt template and abstain phrases, come from the model cards | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit), [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety), [OTel-LLM-8.3B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety) |
 
 - Gate: after every deploy, ask each generative slot to identify itself, and fail the rollout if the answer is wrong or empty.
 - Gate: on MI350-class GPUs, confirm the pod sets `VLLM_ROCM_USE_AITER=0` and that a fixed prompt returns well-formed text before traffic arrives.
 - Gate: every quantized build passes your operator acceptance suite ([PB-02](../evaluation-acceptance/README.md)) before you place it at a regional site.
 - Gate: reranker scores from the serving engine match `sentence-transformers` scores on your held-out pairs before the reranker serves retrieval.
 - Gate: the deployed revision of every slot matches the revision record in the model registry.
+- Gate: before a recipe relies on a slot contract, run it against your own serving stack: the server accepts the request and returns the listed response fields, Decision answers with one of the option letters, and each Safety abstention starts with a listed phrase.
 
 ## Operating model
 
@@ -485,6 +492,7 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | A quantized build answers worse than full precision | Medium | Gate every quantized build on your acceptance suite before regional placement; keep the bf16 build at the core as the fallback |
 | One component takes on access, routing, and replica scheduling | Medium | Keep the three layers in separate components with separate owners, as in the routing layers table |
 | A far-edge box runs one model, so a second slot has nowhere to go | High | Plan one model per far-edge box, and use single-node OpenShift where a site needs several slots |
+| A slot contract differs from what your serving stack accepts or returns | Medium | Run the slot contract gate on your serving stack before a recipe relies on that contract |
 | A CPU-only far-edge site has no Classification or Decision build that fits | High | Place those slots at the regional site until a CPU-sized or CPU-loadable build exists, and gate any such build on your acceptance suite |
 
 ## Used by and next steps

@@ -3,7 +3,8 @@
 tools/site/render_serving.py renders the in-use contracts of
 data/serving/slot-contracts.yaml between the slot-contracts markers. These
 tests keep the block equal to the spec, keep candidate contracts off the page,
-keep the section in place with its limit statement, and keep the Safety abstain
+keep the section in place with its caller-language intro, label
+explanation, attribution, and pointer to the slot contract gate, and keep the Safety abstain
 phrases equal to the Safety evidence check table.
 """
 
@@ -88,11 +89,61 @@ def test_render_order():
     assert text.index("### Slot contracts\n") < text.index(START) < text.index("### Setup profiles\n")
 
 
-def test_render_limit_statement():
+def test_render_caller_header():
+    assert "Caller supplies" in CONTRACT_HEADER
+    text = block()
+    assert "The page supplies" not in text
+    assert "Model call" not in text
+
+
+def intro() -> str:
     text = SERVING.read_text(encoding="utf-8")
-    intro = text[text.index("### Slot contracts\n") : text.index(START)]
-    assert "live server" in intro
-    assert "acceptance tests" in intro
+    return text[text.index("### Slot contracts\n") : text.index(START)]
+
+
+def test_render_intro_caller_language():
+    text = intro()
+    assert "model calls follow these" in text
+    assert "Model call" not in text
+    assert "The page supplies" not in text
+
+
+def test_render_intro_explains_labels():
+    text = intro()
+    assert "`2.0` and `1.x` labels name the OTel generation" in text
+    for slot in ("31B LLM", "Decision", "Safety", "small LLM", "Embedding", "Reranker", "Classification"):
+        assert slot in text, slot
+
+
+def test_render_intro_attribution():
+    text = intro()
+    assert "follow vLLM's [OpenAI-compatible](https://docs.vllm.ai/" in text
+    assert "follow the model cards" in text
+    assert "which come from the model cards" not in text
+
+
+def test_render_limit_statement():
+    """The limit statement points at the slot contract gate, which sits in Sources and acceptance."""
+    text = intro()
+    assert "live server" not in text
+    assert "slot contract gate in [Sources and acceptance](#sources-and-acceptance)" in text
+    page = SERVING.read_text(encoding="utf-8")
+    sources = page[page.index("## Sources and acceptance\n") : page.index("## Operating model\n")]
+    gates = [ln for ln in sources.splitlines() if ln.startswith("- Gate:") and "slot contract" in ln]
+    assert len(gates) == 1
+    for want in ("your own serving stack", "accepts the request", "response fields", "option letters", "abstention"):
+        assert want in gates[0], want
+
+
+def test_render_vllm_sources_listed():
+    page = SERVING.read_text(encoding="utf-8")
+    sources = page[page.index("## Sources and acceptance\n") : page.index("## Operating model\n")]
+    for url in (
+        "https://docs.vllm.ai/en/latest/serving/online_serving/",
+        "https://docs.vllm.ai/en/latest/models/pooling_models/classify/",
+        "https://docs.vllm.ai/en/latest/models/pooling_models/scoring/",
+    ):
+        assert f"({url})" in sources, url
 
 
 def test_render_abstain_phrases_equal_pb06():

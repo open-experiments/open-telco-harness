@@ -80,7 +80,7 @@ CONTRACT_COLUMNS = (
     "Contract",
     "Endpoint",
     "Fixed parameters",
-    "The page supplies",
+    "Caller supplies",
     "Response fields",
     "How the caller reads it",
 )
