@@ -2,12 +2,17 @@
 # --recheck-report <report>` after the source re-check; tools/tests/test_proposal.py
 # fails when sources_digest no longer matches the Sources tables, serving-data URLs,
 # extra_urls, and the URL lines of the architecture pages and the proposal.
-checked: "2026-12-08"
-sources_digest: "6d04081cda5dd1301989621fed9550e6a88939959c8f0912a19b700b1e9c5bc3"
-url_count: 324
+checked: "2026-12-14"
+sources_digest: "97ccd432247136063cce7145f1140d871cc53ee06a47010d465c88b0d6ba31a8"
+url_count: 329
 card_revisions:
   OTel-2.0-Decision-26B-A4B-4bit: "7ff608e3"
   OTel-2.0-LLM-31B-IT: "dd9a4c46"
+  OTel-2.5-Decison-Checkpoint: "fd49a220"
+  OTel-2.5-Embedding-Checkpoint: "072b21fa"
+  OTel-2.5-LLM-GRPO-Checkpoint: "e9618317"
+  OTel-2.5-LLM-SFT-Checkpoint: "d475a5b3"
+  OTel-2.5-Reranker-Checkpoint: "160a0f25"
   OTel-Embedding-22M: "139741b8"
   OTel-Embedding-300M: "fdf9acb4"
   OTel-Embedding-335M: "b895f23b"
