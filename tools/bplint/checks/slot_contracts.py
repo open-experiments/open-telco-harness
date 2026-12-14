@@ -1,0 +1,414 @@
+"""DA006, DA007: Model call examples against the slot contracts.
+
+The contracts live in data/serving/slot-contracts.yaml, one per slot and
+generation (for example decision@2.0). A use-case page says which generation
+each placed slot role runs in its front matter field `slot_generations`.
+
+DA006: a JSON example in Model call does not match its contract. A request
+       (an object with "model" and none of the response keys) is matched to a
+       contract through its model name; its step lead-in (`slot`: `POST /path`)
+       must name the contract's slot and path. Field rules are checked per
+       fence: required, forbidden, fixed (0 and false differ), and unknown
+       fields. Prompt templates are checked line by line: fixed lines exactly,
+       page text by shape only. Every other fence except tool results and
+       tool-call fragments is a response to the step's last request (or, in a
+       "same call" step, to the page's last request of the lead-in slot), and
+       its fields and readout are checked too.
+DA007: a use-case page with a placement map and a Data path section has no
+       `slot_generations`, its keys differ from the placed roles, or it names
+       a slot generation with no contract or with only a candidate contract.
+
+A page with no placement map gets neither code (FM002 reports it). When DA007
+fires, DA006 is not reported for the page, so one fault gives one code.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import re
+from pathlib import Path
+
+from ..loader import load_yaml
+
+CODE_FENCE = "DA006"
+CODE_GENERATION = "DA007"
+
+SPEC_FILE = Path(__file__).resolve().parents[3] / "data/serving/slot-contracts.yaml"
+RESPONSE_KEYS = ("choices", "data", "results", "answers")
+
+
+# ---- spec -------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=1)
+def load_spec() -> dict:
+    return load_yaml(SPEC_FILE) or {}
+
+
+def contract(cid: str) -> dict | None:
+    """The contract with id `cid` (for example "decision@2.0"), or None."""
+    return next((c for c in load_spec().get("contracts") or [] if c.get("id") == cid), None)
+
+
+@functools.lru_cache(maxsize=1)
+def in_use_by_alias() -> dict:
+    """Model alias -> in-use contract (one per alias)."""
+    return {
+        c["model_alias"]: c
+        for c in load_spec().get("contracts") or []
+        if c.get("status") == "in-use" and c.get("model_alias")
+    }
+
+
+def otel_slot(role: str) -> str:
+    """The otel_slot of a slot role: llm-small and llm-large are both llm."""
+    return "llm" if role.startswith("llm-") else role
+
+
+# ---- field rules ------------------------------------------------------------
+
+
+def is_placeholder(value) -> bool:
+    """A `<...>` stand-in, or a one-item list holding one."""
+    if isinstance(value, str):
+        return len(value) >= 2 and value.startswith("<") and value.endswith(">")
+    return isinstance(value, list) and len(value) == 1 and is_placeholder(value[0])
+
+
+def _segments(path: str) -> list[tuple[str, bool]]:
+    """"choices[].message" -> [("choices", True), ("message", False)]."""
+    return [(s[:-2], True) if s.endswith("[]") else (s, False) for s in path.split(".")]
+
+
+def _missing(node, segs) -> bool:
+    """True when the path is absent from `node` or from any array element on it."""
+    if not segs or is_placeholder(node):
+        return False
+    key, is_array = segs[0]
+    if not isinstance(node, dict) or key not in node:
+        return True
+    value = node[key]
+    if not is_array:
+        return _missing(value, segs[1:])
+    if is_placeholder(value):
+        return False
+    if not isinstance(value, list) or not value:
+        return True
+    return any(_missing(item, segs[1:]) for item in value)
+
+
+def _values(node, segs):
+    """Every value found at the path (placeholders are not descended into)."""
+    if not segs:
+        yield node
+        return
+    if is_placeholder(node) or not isinstance(node, dict):
+        return
+    key, is_array = segs[0]
+    if key not in node:
+        return
+    value = node[key]
+    if not is_array:
+        yield from _values(value, segs[1:])
+    elif isinstance(value, list) and not is_placeholder(value):
+        for item in value:
+            yield from _values(item, segs[1:])
+
+
+def _same(value, want) -> bool:
+    """Equality that tells 0 from false and 1 from true."""
+    if isinstance(value, bool) or isinstance(want, bool):
+        return isinstance(value, bool) and isinstance(want, bool) and value == want
+    return value == want
+
+
+def _covered(path: str, named: list[str]) -> str:
+    """"rule" when a rule covers the path's subtree, "parent" when a rule sits below it, else ""."""
+    for n in named:
+        if path == n or path.startswith(n + ".") or path.startswith(n + "[]"):
+            return "rule"
+    for n in named:
+        if n.startswith(path + ".") or n.startswith(path + "[]"):
+            return "parent"
+    return ""
+
+
+def _unknown(node, named, prefix, out) -> None:
+    if is_placeholder(node):
+        return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            cover = _covered(path, named)
+            if not cover:
+                out.append(f"unknown field {path}")
+            elif cover == "parent":
+                _unknown(value, named, path, out)
+    elif isinstance(node, list):
+        for item in node:
+            _unknown(item, named, prefix + "[]", out)
+
+
+def field_problems(body, rules: list[dict], model_alias: str | None = None) -> list[str]:
+    """Problems with `body` against a list of field rules.
+
+    With `model_alias` set (a request), the top-level "model" must equal it and
+    is exempt from the unknown-field check. Without it, "model" is an ordinary
+    field, so it must be named by a rule.
+    """
+    if not isinstance(body, dict):
+        return ["the example is not a JSON object"]
+    out = []
+    if model_alias is not None:
+        got = body.get("model")
+        if "model" not in body:
+            out.append(f"missing model; expected '{model_alias}'")
+        elif got != model_alias:
+            out.append(f"model '{got}' must be '{model_alias}'")
+    for r in rules:
+        path, rule = r.get("path", ""), r.get("rule")
+        segs = _segments(path)
+        if rule in ("required", "fixed") and _missing(body, segs):
+            out.append(f"missing {path}")
+        elif rule == "forbidden" and any(True for _ in _values(body, segs)):
+            out.append(f"forbidden field {path}")
+        if rule == "fixed":
+            for v in _values(body, segs):
+                if not is_placeholder(v) and not _same(v, r.get("value")):
+                    out.append(f"{path} must be {json.dumps(r.get('value'))}, not {json.dumps(v)}")
+    named = [r.get("path", "") for r in rules]
+    rest = {k: v for k, v in body.items() if not (model_alias is not None and k == "model")}
+    _unknown(rest, named, "", out)
+    return out
+
+
+# ---- template lines ---------------------------------------------------------
+
+_VAR_LINE = re.compile(r"(.*)\{(\w+)\}")
+_LETTERED = re.compile(r"([A-Z])\. \S")
+_CONTEXT = re.compile(r"CONTEXT (\d+)")
+
+
+def _json_object(line: str) -> bool:
+    try:
+        return isinstance(json.loads(line), dict)
+    except (ValueError, TypeError):
+        return False
+
+
+def _take_line(lines, i, name):
+    if i < len(lines) and lines[i].strip():
+        return i + 1, None
+    return None, f"{name} needs one line of text"
+
+
+def _take_json(lines, i, name):
+    if i < len(lines) and _json_object(lines[i]):
+        return i + 1, None
+    return None, f"{name} must be one line that parses as a JSON object"
+
+
+def _take_lettered(lines, i, name):
+    n = 0
+    while i < len(lines) and _LETTERED.match(lines[i]):
+        want = chr(ord("A") + n)
+        if lines[i][0] != want:
+            return None, f"{name} letters must run A, B, C, ... in order; found {lines[i][0]} where {want} goes"
+        i, n = i + 1, n + 1
+    if n == 0:
+        return None, f"{name} needs one or more lettered lines ('A. text')"
+    return i, None
+
+
+def _take_contexts(lines, i, name):
+    n = 0
+    while i < len(lines) and lines[i].startswith("CONTEXT"):
+        m = _CONTEXT.fullmatch(lines[i])
+        if not m or int(m.group(1)) != n + 1:
+            return None, f"{name} must be numbered CONTEXT 1, CONTEXT 2, ... without gaps; found {lines[i]!r}"
+        if i + 1 >= len(lines) or not lines[i + 1].strip() or lines[i + 1].startswith("CONTEXT"):
+            return None, f"{name}: {lines[i]} needs one line of text"
+        i, n = i + 2, n + 1
+    if n == 0:
+        return None, f"{name} needs CONTEXT 1 and one line of text"
+    return i, None
+
+
+KINDS = {
+    "line": _take_line,
+    "json-object-line": _take_json,
+    "lettered-lines": _take_lettered,
+    "numbered-contexts": _take_contexts,
+}
+
+
+def template_problems(text, parts_lines: list[str], variables) -> list[str]:
+    """Problems with `text` against a template's lines.
+
+    Literal lines must match exactly; `{var}` lines take page text of the
+    variable's kind; `prefix {var}` lines need the prefix and some text. A
+    whole-placeholder text passes.
+    """
+    if is_placeholder(text):
+        return []
+    if not isinstance(text, str):
+        return ["the templated text is not a string"]
+    kinds = {v["name"]: v["kind"] for v in variables} if isinstance(variables, list) else dict(variables)
+    got, i = text.split("\n"), 0
+    for want in parts_lines:
+        m = _VAR_LINE.fullmatch(want)
+        if m and m.group(1):
+            prefix = m.group(1)
+            if i >= len(got) or not got[i].startswith(prefix) or not got[i][len(prefix):].strip():
+                return [f"line {i + 1} must start {prefix!r} and carry text"]
+            i += 1
+        elif m:
+            name = m.group(2)
+            take = KINDS.get(kinds.get(name, "line"), _take_line)
+            nxt, problem = take(got, i, name)
+            if problem:
+                return [f"line {i + 1}: {problem}"]
+            i = nxt
+        elif i >= len(got) or got[i] != want:
+            found = got[i] if i < len(got) else "the end of the text"
+            return [f"line {i + 1} must be {want!r}, not {found!r}"]
+        else:
+            i += 1
+    if i != len(got):
+        return [f"extra lines after the template, from line {i + 1}"]
+    return []
+
+
+# ---- readouts ---------------------------------------------------------------
+
+
+def _items(body, key) -> list:
+    value = body.get(key) if isinstance(body, dict) else None
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _is_letter(token) -> bool:
+    return isinstance(token, str) and len(token) == 1 and "A" <= token <= "Z"
+
+
+def _option_letters(request) -> set[str] | None:
+    """Option letters from the request's user messages, or None when unknown."""
+    if not isinstance(request, dict):
+        return None
+    messages = request.get("messages")
+    if not isinstance(messages, list) or is_placeholder(messages):
+        return None
+    letters = set()
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) and m.get("role") == "user" else None
+        if isinstance(content, str) and not is_placeholder(content):
+            letters |= {ln[0] for ln in content.split("\n") if _LETTERED.match(ln)}
+    return letters or None
+
+
+def _logprob_letters(request, response) -> list[str]:
+    out = []
+    options = _option_letters(request)
+    for choice in _items(response, "choices"):
+        logprobs = choice.get("logprobs")
+        entries = _items(logprobs, "content") if isinstance(logprobs, dict) else []
+        message = choice.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if entries and isinstance(content, str) and content != entries[0].get("token"):
+            out.append(f"message.content {content!r} must equal the first logprobs token {entries[0].get('token')!r}")
+        if options is None:
+            continue
+        for entry in entries:
+            for top in _items(entry, "top_logprobs"):
+                token = top.get("token")
+                if _is_letter(token) and token not in options:
+                    out.append(f"top_logprobs letter {token!r} is not one of the options ({', '.join(sorted(options))})")
+    return out
+
+
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _classify_probs(request, response) -> list[str]:
+    out = []
+    for item in _items(response, "data"):
+        probs, n = item.get("probs"), item.get("num_classes")
+        if not isinstance(probs, list) or not all(_number(p) for p in probs):
+            continue
+        if _number(n) and len(probs) != n:
+            out.append(f"probs has {len(probs)} values but num_classes is {n}")
+        if probs and abs(sum(probs) - 1) > 0.011:
+            out.append(f"probs sum to {sum(probs):.3f}, not 1")
+    return out
+
+
+def _rerank_order(request, response) -> list[str]:
+    out = []
+    results = _items(response, "results")
+    scores = [r.get("relevance_score") for r in results]
+    if all(_number(s) for s in scores):
+        if scores != sorted(scores, reverse=True):
+            out.append("results must be sorted by relevance_score, descending")
+        if any(not 0 <= s <= 1 for s in scores):
+            out.append("relevance_score must be between 0 and 1")
+    request = request if isinstance(request, dict) else {}
+    top_n = request.get("top_n")
+    if _number(top_n) and len(results) > top_n:
+        out.append(f"{len(results)} results exceed top_n {top_n}")
+    docs = request.get("documents")
+    if isinstance(docs, list) and not is_placeholder(docs):
+        for r in results:
+            idx = r.get("index")
+            if _number(idx) and not 0 <= idx < len(docs):
+                out.append(f"result index {idx} is outside the {len(docs)} documents")
+    return out
+
+
+def _vector(request, response) -> list[str]:
+    inp = request.get("input") if isinstance(request, dict) else None
+    if is_placeholder(inp):
+        return []
+    want = 1 if isinstance(inp, str) else len(inp) if isinstance(inp, list) else None
+    data = response.get("data") if isinstance(response, dict) else None
+    if want is not None and isinstance(data, list) and len(data) != want:
+        return [f"{len(data)} vectors for {want} inputs"]
+    return []
+
+
+def _chat_message(request, response) -> list[str]:
+    out = []
+    for choice in _items(response, "choices"):
+        message = choice.get("message")
+        for call in _items(message, "tool_calls") if isinstance(message, dict) else []:
+            function = call.get("function")
+            if not isinstance(function, dict) or "arguments" not in function:
+                continue
+            args = function["arguments"]
+            if not isinstance(args, str):
+                out.append("tool_calls[].function.arguments must be a JSON string, not an object")
+                continue
+            try:
+                json.loads(args)
+            except ValueError:
+                out.append(f"tool_calls[].function.arguments {args!r} does not parse as JSON")
+    return out
+
+
+READOUTS = {
+    "logprob-letters": _logprob_letters,
+    "classify-probs": _classify_probs,
+    "rerank-order": _rerank_order,
+    "vector": _vector,
+    "chat-message": _chat_message,
+}
+
+
+def readout_problems(contract: dict, request, response) -> list[str]:
+    """Cross-checks on a response; request-dependent checks skip an absent request."""
+    kind = (contract.get("readout") or {}).get("kind")
+    check = READOUTS.get(kind)
+    if check is None or not isinstance(response, dict):
+        return []
+    return check(request if isinstance(request, dict) else None, response)
