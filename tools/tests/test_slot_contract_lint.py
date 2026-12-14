@@ -1,8 +1,9 @@
 """Tests for DA006 and DA007: Model call fences against the slot contracts.
 
 The pure checkers (field rules, template lines, readouts) are tested on
-bodies built here. The page checks call slot_contracts.check directly, since
-the module joins DOC_CHECKS only once every page declares slot_generations.
+bodies built here. The page checks call slot_contracts.check directly, so a
+finding from another check never hides a DA006 or DA007 result (the module
+also runs in DOC_CHECKS, right after data_path.check).
 """
 
 from __future__ import annotations
