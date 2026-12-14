@@ -30,6 +30,7 @@ card:
   audience: "RAN and core software engineers and code reviewers"
   measures: ["Time to locate the code", "Share of answers engineers accept"]
   risk: "A wrong file pointer wastes review time, so every answer cites its files."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: code questions don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "The code index, passage order, the Safety check, and the small LLM run here."}

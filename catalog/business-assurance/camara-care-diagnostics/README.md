@@ -35,6 +35,7 @@ card:
   audience: "Care agents, care operations, the data protection officer, and the risk owner"
   measures: ["Average handling time", "First-contact resolution"]
   risk: "It reads subscriber data, so your consent service checks consent before any tool call."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
 placement:
   far-edge: {runs: [], note: "Not used: the copilot serves care agents, not network sites."}
   regional: {runs: ["embedding", "reranker", "safety", "decision", "llm-small"], note: "Knowledge search, evidence checks, the gate label, and the small LLM run here."}

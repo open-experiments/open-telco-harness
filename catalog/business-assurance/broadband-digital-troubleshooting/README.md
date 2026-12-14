@@ -33,6 +33,7 @@ card:
   audience: "Care agents, care operations, the data protection officer, and risk owners"
   measures: ["Average handling time", "First-contact resolution"]
   risk: "It reads device data tied to a customer, so consent is checked first."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
 placement:
   far-edge: {runs: [], note: "Not used: diagnostics arrive through the device management platform."}
   regional: {runs: ["embedding", "reranker", "safety", "decision", "llm-small"], note: "Retrieval, the Safety check, the gate label, and routine suggestions run here."}

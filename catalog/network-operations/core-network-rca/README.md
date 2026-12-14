@@ -34,6 +34,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run the 5G core"
   measures: ["Mean time to identify", "RCA notes accepted without rework"]
   risk: "Core signalling is not in the model's training, so task evaluation comes first."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: core network functions and their data sit regionally or centrally."}
   regional: {runs: ["embedding", "reranker", "safety", "decision", "classification"], note: "Retrieval, cause ranking, the evidence check, and the gate run beside the core."}

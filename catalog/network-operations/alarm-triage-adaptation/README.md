@@ -36,6 +36,7 @@ card:
   audience: "Model owners, operations engineers, approvers, and risk owners who run alarm triage"
   measures: ["Mean time to identify", "Incidents triaged without rework"]
   risk: "Every fix needs approval, and each new base model means retraining and re-checking."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: alarms go to the SMO and site alerts to the hub."}
   regional: {runs: ["llm-large", "classification", "safety", "decision", "embedding", "reranker"], note: "The triage agent, cause labels, retrieval, and the gate run here."}

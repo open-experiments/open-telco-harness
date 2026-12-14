@@ -33,6 +33,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run enterprise network slices"
   measures: ["SLO breach minutes", "Time to detect"]
   risk: "A wrong slice change affects an enterprise customer, so every change needs approval."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: slice KPIs and analytics are collected regionally or centrally."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the evidence check, and the breach warning run here."}

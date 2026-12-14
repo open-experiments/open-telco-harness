@@ -31,6 +31,7 @@ card:
   audience: "Retention teams, the data protection officer, and risk owners"
   measures: ["Offers accepted by approvers", "Retention among reviewed customers"]
   risk: "It processes customer data, so your data protection officer reviews profiling questions."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: customer records stay in central systems."}
   regional: {runs: ["safety", "llm-small"], note: "The Safety check and routine explanations run here."}

@@ -30,6 +30,7 @@ card:
   audience: "xApp developers and RAN software engineers working on a near-real-time RIC"
   measures: ["Time to a cited answer", "Share of answers developers accept"]
   risk: "A wrong E2AP detail could break an xApp, so answers cite the specification."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: development questions don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "The index, passage order, the Safety check, and the small LLM run here."}

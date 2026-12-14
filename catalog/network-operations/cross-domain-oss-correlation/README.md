@@ -34,6 +34,7 @@ card:
   audience: "Operations engineers, OSS owners, change approvers, and risk owners"
   measures: ["Alarms per incident", "Groupings accepted by approvers"]
   risk: "A wrong grouping could hide a second fault, so an approver signs off each one."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: correlation reads the OSS at the regional site."}
   regional: {runs: ["classification", "embedding", "reranker", "safety", "decision"], note: "Cause labels, retrieval, the Safety check, and the gate label run here."}

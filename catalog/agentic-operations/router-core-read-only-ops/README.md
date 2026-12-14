@@ -32,6 +32,7 @@ card:
   audience: "Router and 5G core operations engineers, platform teams, and data protection officers"
   measures: ["Time to answer a state question", "Answers confirmed by an engineer"]
   risk: "A wrong reading could mislead an engineer, so each answer cites the tool output."
+slot_generations: {llm-large: "2.0", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the agent and its tools run at regional and core sites."}
   regional: {runs: ["safety"], note: "The Safety evidence check runs here, in the shared regional pool."}
@@ -90,7 +91,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 1. **Read state.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto",
      "messages": [{"role": "system", "content": "<read-only operations skill>"},
                   {"role": "user", "content": "Is the BGP session from pe-12 to 198.51.100.9 up, and is the SMF set in region east loaded?"}],
      "tools": [{"type": "function", "function": {"name": "device_get", "description": "Read one allow-listed OpenConfig state path",
@@ -116,7 +117,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 2. **Answer.** `llm`: the same messages and results, with `tool_choice` `"none"` and a `response_format` schema of quotes and an optional interpretation.
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "none",
+    {"model": "otel-llm", "tool_choice": "none",
      "messages": ["<the messages, tool calls, and tool results from step 1, unchanged>"],
      "tools": ["<the same two tools>"],
      "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object",

@@ -30,6 +30,7 @@ card:
   audience: "Mobility and core signalling engineers"
   measures: ["Time to locate a failed step", "Explanations confirmed by engineers"]
   risk: "A wrong explanation sends engineers to the wrong node, so each one cites sources."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: signalling traces are collected at the regional site."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval over the procedures and the Safety check run here."}
@@ -87,7 +88,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Embedd
 1. **Rebuild the event.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto",
      "messages": [{"role": "system", "content": "<mobility analysis skill>"},
                   {"role": "user", "content": "Why did the handover of the UE in trace tr-5120 fail at 09:21?"}],
      "tools": [{"type": "function", "function": {"name": "rebuild_mobility_event", "description": "Rebuild one mobility event as typed fields",

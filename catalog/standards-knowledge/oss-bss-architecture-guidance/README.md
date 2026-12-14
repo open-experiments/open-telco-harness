@@ -31,6 +31,7 @@ card:
   audience: "OSS and BSS architects, solution designers, and integration engineers"
   measures: ["Time to a cited answer", "Share of answers architects accept"]
   risk: "A plausible but wrong mapping could steer a design, so every answer cites sources."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: design questions don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}

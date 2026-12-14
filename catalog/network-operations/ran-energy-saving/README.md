@@ -34,6 +34,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run RAN energy saving"
   measures: ["Energy used per traffic volume", "Service KPI breaches", "Windows rolled back"]
   risk: "A wrongly switched-off cell can drop service, so only fully overlaid boosters earn ACT."
+slot_generations: {llm-large: "2.0", safety: "1.x", decision: "2.0"}
 placement:
   far-edge: {runs: [], note: "Not used: windows come from your planner hours ahead, so no cell-site compute is needed."}
   regional: {runs: ["decision", "safety"], note: "The gate label and the evidence check run here."}

@@ -33,6 +33,7 @@ card:
   audience: "Core and RAN operations engineers, trace analysts, and model owners"
   measures: ["Time to find the failing step", "Findings confirmed by an engineer"]
   risk: "A wrong finding could mislead an engineer, so each one cites its message."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: trace analysis doesn't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "classification"], note: "Retrieval, the failure label, and the Safety check run here, close to the trace store."}
@@ -94,7 +95,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
 1. **Decode the trace.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`. After listing the sessions, the agent decodes one.
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto",
      "messages": [{"role": "system", "content": "<trace analysis skill>"},
                   {"role": "user", "content": "Why did registrations fail in trace tr-4471 between 10:00 and 10:15?"}],
      "tools": [{"type": "function", "function": {"name": "decode_trace", "description": "Decode one trace recording session to typed fields",
@@ -117,7 +118,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
     ```
 
     ```json
-    {"object": "list", "data": [{"index": 0, "label": "slice-not-allowed", "probs": [0.81, 0.07, 0.04, 0.03, 0.02, 0.01, 0.01, 0.01]}]}
+    {"object": "list", "data": [{"index": 0, "label": "slice-not-allowed", "probs": [0.81, 0.07, 0.04, 0.03, 0.02, 0.01, 0.01, 0.01], "num_classes": 8}]}
     ```
 
 3. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_procedures`.
@@ -143,7 +144,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
 5. **Answer.** `llm`: the same messages and results, with `tool_choice` `"none"` and a `response_format` schema of quotes, citations, and an optional explanation.
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "none",
+    {"model": "otel-llm", "tool_choice": "none",
      "messages": ["<the messages, tool calls, and tool results so far, unchanged>"],
      "tools": ["<the same tools>"],
      "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object",

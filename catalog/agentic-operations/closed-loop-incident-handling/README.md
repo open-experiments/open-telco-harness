@@ -35,6 +35,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run incident handling"
   measures: ["Mean time to identify", "Incidents handled without rework", "Duplicate tickets avoided"]
   risk: "It can change the network, so every write passes the gate and an approved playbook."
+slot_generations: {llm-large: "2.0", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the agent and its gate run at regional and core sites."}
   regional: {runs: ["decision", "safety", "classification"], note: "The gate label, the gate-side evidence check, and cause labels run here."}

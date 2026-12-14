@@ -33,6 +33,7 @@ card:
   audience: "Transport and IP engineers, change approvers, and risk owners"
   measures: ["Mean time to locate a fault", "Diagnoses confirmed by an engineer"]
   risk: "A wrong fix could cut a path, so an approver signs off each one."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
 placement:
   far-edge: {runs: [], note: "Not used: diagnostics run from the regional site."}
   regional: {runs: ["embedding", "reranker", "safety", "decision"], note: "Retrieval, the Safety check, and the gate label run here."}
@@ -97,7 +98,7 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
 1. **Probe the path.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`, after a TWAMP read (`call-1`).
 
     ```json
-    {"model": "otel-llm-31b", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto",
      "messages": [{"role": "system", "content": "<transport triage skill>"},
                   {"role": "user", "content": "inc-8861: VPN traffic between pe-12 and pe-40 lost since 09:40. Where does the path fail?"}],
      "tools": [{"type": "function", "function": {"name": "run_probe", "description": "Run one bounded probe from a router on the incident path",

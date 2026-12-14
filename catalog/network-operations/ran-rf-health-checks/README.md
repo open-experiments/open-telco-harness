@@ -35,6 +35,7 @@ card:
   audience: "RAN optimisation engineers, change approvers, and risk owners"
   measures: ["Time to spot a degrading cell", "Proposals accepted by approvers"]
   risk: "A wrong parameter change could hurt coverage, so an approver signs off each one."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: health checks read counters collected at the regional site."}
   regional: {runs: ["classification", "safety", "llm-small"], note: "Fault labels, the Safety check, and routine health notes run here."}

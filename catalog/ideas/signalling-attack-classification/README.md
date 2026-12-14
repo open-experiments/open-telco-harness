@@ -32,6 +32,7 @@ card:
   audience: "Security operations analysts, core engineers, and risk owners"
   measures: ["Time to label a flagged sequence", "Labels confirmed by an analyst"]
   risk: "A wrong label could hide an attack, so analysts check each one."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: classification runs at regional and core sites."}
   regional: {runs: ["classification", "safety", "llm-small"], note: "Label, explanation, and Safety check; Classification moves to the core beside a central SEPP."}

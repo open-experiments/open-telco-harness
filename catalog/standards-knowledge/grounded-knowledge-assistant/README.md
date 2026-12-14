@@ -33,6 +33,7 @@ card:
   audience: "Operations engineers and support staff who ask standards and runbook questions"
   measures: ["Time to a cited answer", "Share of answers reviewers accept"]
   risk: "A weak answer could mislead an engineer, so it cites sources or declines to answer."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: answers don't need to come from the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}

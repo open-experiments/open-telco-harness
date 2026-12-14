@@ -30,6 +30,7 @@ card:
   audience: "Standards engineers, architects, and operations engineers who track releases"
   measures: ["Time to a reviewed summary", "Share of summaries reviewers accept"]
   risk: "A summary could drop a clause, so every line cites its source."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: summaries don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}

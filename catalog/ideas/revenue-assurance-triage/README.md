@@ -32,6 +32,7 @@ card:
   audience: "Revenue assurance teams, approvers, and risk owners"
   measures: ["Time to work a flagged case", "Proposals accepted by approvers"]
   risk: "A wrong hold blocks a genuine customer, so an approver signs off each one."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", decision: "2.0"}
 placement:
   far-edge: {runs: [], note: "Not used: billing records stay in central systems."}
   regional: {runs: ["safety", "decision", "llm-small"], note: "The Safety check, the gate label, and routine case notes run here."}

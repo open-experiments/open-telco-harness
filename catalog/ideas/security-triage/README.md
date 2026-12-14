@@ -32,6 +32,7 @@ card:
   audience: "Security operations analysts, approvers, and risk owners"
   measures: ["Time to triage an alert", "Triage labels confirmed by an analyst"]
   risk: "A wrong label could hide an attack, so analysts review every proposal."
+slot_generations: {llm-large: "2.0", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: triage runs at regional and core sites."}
   regional: {runs: ["classification", "safety"], note: "The alert label and the Safety check run here."}

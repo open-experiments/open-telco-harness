@@ -32,6 +32,7 @@ card:
   audience: "Network performance engineers, change approvers, and risk owners"
   measures: ["Time to a confirmed root cause", "Proposals accepted by approvers"]
   risk: "A wrong root cause means a wrong change, so an approver signs off each one."
+slot_generations: {llm-large: "2.0", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the counters behind each KPI are collected regionally."}
   regional: {runs: ["classification", "safety"], note: "Root-cause labels and the Safety check run here."}

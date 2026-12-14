@@ -35,6 +35,7 @@ card:
   audience: "Change engineers, approvers, and risk owners who review network changes"
   measures: ["Change failure rate", "Review time"]
   risk: "A missed MOP defect can cause an outage, so every change needs approval."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: change requests and inventory are handled regionally or centrally."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval and the evidence check run here."}

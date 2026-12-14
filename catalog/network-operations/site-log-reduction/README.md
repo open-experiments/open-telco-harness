@@ -31,6 +31,7 @@ card:
   audience: "Operations engineers, platform teams, and risk owners who run cell sites"
   measures: ["Log GB forwarded per site daily", "New patterns flagged early"]
   risk: "A grouping that hides a rare line can delay a fault."
+slot_generations: {embedding: "1.x"}
 placement:
   far-edge: {runs: ["embedding"], note: "Embedding groups repeated log lines on the cell-site server."}
   regional: {runs: [], note: "Receives counts, samples, and new-pattern flags; no model runs here."}

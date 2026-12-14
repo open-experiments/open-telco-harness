@@ -32,6 +32,7 @@ card:
   audience: "Network automation engineers, change approvers, and risk owners"
   measures: ["Defects caught before rollout", "Time to review a change"]
   risk: "A missed defect could reach the network, so a human code owner approves every merge."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: change review doesn't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval and the Safety check run here."}

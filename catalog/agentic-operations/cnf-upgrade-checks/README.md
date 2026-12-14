@@ -37,6 +37,7 @@ card:
   audience: "Change managers, approvers, and risk owners for CNF upgrades"
   measures: ["Upgrades passing post-checks first time", "Vendor delivery to production time", "Failed upgrades rolled back early"]
   risk: "A false ACT lets a risky upgrade run, so each class earns ACT."
+slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: CNF upgrades run on cluster sites, not at the cell site."}
   regional: {runs: ["decision", "safety", "classification", "embedding", "reranker"], note: "The gate labels, the check job's evidence check, failure labels, and retrieval run here."}

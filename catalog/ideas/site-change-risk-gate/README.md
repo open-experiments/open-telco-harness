@@ -31,6 +31,7 @@ card:
   audience: "Change managers, approvers, and risk owners for cell-site changes"
   measures: ["Failed-change rate before and after", "Truck rolls caused by changes"]
   risk: "A false ACT lets a risky change land, so each class earns ACT."
+slot_generations: {decision: "2.0"}
 placement:
   far-edge: {runs: ["decision"], note: "Decision labels each pending change on CPU at the cell site."}
   regional: {runs: [], note: "No model runs here in the idea; a first build can run Decision here."}
