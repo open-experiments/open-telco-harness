@@ -559,6 +559,15 @@ def test_bite_unknown_alias(tmp_path):
     assert "otel-llm-31b" in findings[0].message
 
 
+def test_bite_non_string_model(tmp_path):
+    # A list or object model is one DA006 finding, never a crash of the whole run.
+    for model in (["otel-llm"], {"name": "otel-llm"}, 7):
+        call = step(1, "`llm`: `POST /v1/chat/completions`.", dict(LLM_REQUEST, model=model), chat_response())
+        findings = run(tmp_path, uc_page(call, ["llm-large"]))
+        assert [f.code for f in findings] == ["DA006"], (model, findings)
+        assert "string" in findings[0].message, findings
+
+
 def test_bite_unplaced_role(tmp_path):
     call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
     findings = run(tmp_path, uc_page(call, ["llm-small"]))

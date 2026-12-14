@@ -590,7 +590,12 @@ def _fence_findings(doc, steps, gens) -> list:
             if kind in ("tool_result", "tool_call"):
                 continue
             if kind == "request":
-                c0 = in_use_by_alias().get(body.get("model"))
+                model = body.get("model")
+                if not isinstance(model, str):
+                    report(line, None, [f"model must be a string naming a slot contract, not {json.dumps(model)}"])
+                    active = _UNMATCHED
+                    continue
+                c0 = in_use_by_alias().get(model)
                 if c0 is None:
                     names = ", ".join(sorted(in_use_by_alias()))
                     report(line, None, [f"model '{body.get('model')}' names no slot contract; use one of {names}"])
