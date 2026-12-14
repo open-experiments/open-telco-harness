@@ -208,6 +208,31 @@ def test_bite_false_versus_zero():
     assert any("logprobs" in p for p in problems), problems
 
 
+def test_bite_placeholder_on_fixed_value():
+    # A placeholder stands in for page text, never for a fixed value.
+    for over in ({"temperature": "<0>"}, {"top_logprobs": ["<n>"]}, {"max_tokens": "<1>"}):
+        problems = fields(decision_request(**over), "decision@2.0")
+        key = next(iter(over))
+        assert any(key in p and "placeholder" in p for p in problems), (over, problems)
+
+
+def test_bite_placeholder_parent_of_fixed_value():
+    problems = fields(decision_request(chat_template_kwargs="<kwargs>"), "decision@2.0")
+    assert any("enable_thinking" in p and "placeholder" in p for p in problems), problems
+
+
+def test_bite_placeholder_on_other_fixed_values():
+    safety = {"model": "otel-safety", "temperature": "<0>", "max_tokens": 64, "prompt": SAFETY_PROMPT}
+    assert any("temperature" in p for p in fields(safety, "safety@1.x")), safety
+    emb = {"model": "otel-embedding", "input": ["a"], "encoding_format": "<float>"}
+    assert any("encoding_format" in p for p in fields(emb, "embedding@1.x")), emb
+
+
+def test_accepts_placeholder_on_required_field():
+    body = decision_request(messages=["<the gate messages>"])
+    assert fields(body, "decision@2.0") == []
+
+
 def test_bite_empty_required_array():
     problems = fields({"choices": []}, "llm-large@2.0", side="response")
     assert any("choices[].message" in p for p in problems), problems

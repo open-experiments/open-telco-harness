@@ -8,8 +8,8 @@ DA006: a JSON example in Model call does not match its contract. A request
        (an object with "model" and none of the response keys) is matched to a
        contract through its model name; its step lead-in (`slot`: `POST /path`)
        must name the contract's slot and path. Field rules are checked per
-       fence: required, forbidden, fixed (0 and false differ), and unknown
-       fields. Prompt templates are checked line by line: fixed lines exactly,
+       fence: required, forbidden, fixed (0 and false differ; a `<...>`
+       placeholder never stands in for a fixed value), and unknown fields. Prompt templates are checked line by line: fixed lines exactly,
        page text by shape only. Every other fence except tool results and
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
@@ -119,6 +119,30 @@ def _values(node, segs):
             yield from _values(item, segs[1:])
 
 
+def _fixed_problems(node, segs, path: str, want) -> list[str]:
+    """Problems with a fixed rule. Unlike _missing, a placeholder never satisfies it."""
+    if not segs:
+        if is_placeholder(node):
+            return [f"{path} must be {json.dumps(want)}; a placeholder cannot stand in for a fixed value"]
+        return [] if _same(node, want) else [f"{path} must be {json.dumps(want)}, not {json.dumps(node)}"]
+    if is_placeholder(node):
+        return [f"{path} must be {json.dumps(want)}; a placeholder cannot stand in for a fixed value"]
+    key, is_array = segs[0]
+    if not isinstance(node, dict) or key not in node:
+        return [f"missing {path}"]
+    value = node[key]
+    if not is_array:
+        return _fixed_problems(value, segs[1:], path, want)
+    if is_placeholder(value):
+        return [f"{path} must be {json.dumps(want)}; a placeholder cannot stand in for a fixed value"]
+    if not isinstance(value, list) or not value:
+        return [f"missing {path}"]
+    out = []
+    for item in value:
+        out += [p for p in _fixed_problems(item, segs[1:], path, want) if p not in out]
+    return out
+
+
 def _same(value, want) -> bool:
     """Equality that tells 0 from false and 1 from true."""
     if isinstance(value, bool) or isinstance(want, bool):
@@ -172,14 +196,12 @@ def field_problems(body, rules: list[dict], model_alias: str | None = None) -> l
     for r in rules:
         path, rule = r.get("path", ""), r.get("rule")
         segs = _segments(path)
-        if rule in ("required", "fixed") and _missing(body, segs):
+        if rule == "required" and _missing(body, segs):
             out.append(f"missing {path}")
         elif rule == "forbidden" and any(True for _ in _values(body, segs)):
             out.append(f"forbidden field {path}")
-        if rule == "fixed":
-            for v in _values(body, segs):
-                if not is_placeholder(v) and not _same(v, r.get("value")):
-                    out.append(f"{path} must be {json.dumps(r.get('value'))}, not {json.dumps(v)}")
+        elif rule == "fixed":
+            out += _fixed_problems(body, segs, path, r.get("value"))
     named = [r.get("path", "") for r in rules]
     rest = {k: v for k, v in body.items() if not (model_alias is not None and k == "model")}
     _unknown(rest, named, "", out)
