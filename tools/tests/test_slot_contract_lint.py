@@ -406,6 +406,27 @@ def test_bite_top_logprobs_letter_outside_options():
     assert any("F" in p for p in problems), problems
 
 
+def test_bite_answer_outside_options():
+    # The answer F is not in top_logprobs, so only the answer check sees it.
+    resp = decision_response(tokens=("C", "B"))
+    choice = resp["choices"][0]
+    choice["message"]["content"] = "F"
+    choice["logprobs"]["content"][0]["token"] = "F"
+    problems = readout("decision@2.0", decision_request(), resp)
+    assert any("answer" in p and "F" in p for p in problems), problems
+
+
+def test_bite_spaced_or_lowercase_letter_outside_options():
+    for token in (" F", "f", " f"):
+        problems = readout("decision@2.0", decision_request(), decision_response(tokens=("C", token)))
+        assert any("top_logprobs" in p and repr(token) in p for p in problems), (token, problems)
+
+
+def test_accepts_spaced_and_lowercase_option_letters():
+    resp = decision_response(tokens=(" C", "c", " B", "b"))
+    assert readout("decision@2.0", decision_request(), resp) == []
+
+
 def test_bite_content_differs_from_first_token():
     resp = decision_response()
     resp["choices"][0]["message"]["content"] = "B"

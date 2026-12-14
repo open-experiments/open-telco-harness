@@ -384,11 +384,17 @@ def _logprob_letters(request, response) -> list[str]:
             out.append(f"message.content {content!r} must equal the first logprobs token {entries[0].get('token')!r}")
         if options is None:
             continue
+        listed = ", ".join(sorted(options))
+        answer = entries[0].get("token") if entries else content
+        if isinstance(answer, str) and not is_placeholder(answer) and answer.strip() not in options:
+            out.append(f"the answer {answer!r} is not one of the options ({listed})")
         for entry in entries:
             for top in _items(entry, "top_logprobs"):
                 token = top.get("token")
-                if _is_letter(token) and token not in options:
-                    out.append(f"top_logprobs letter {token!r} is not one of the options ({', '.join(sorted(options))})")
+                # Tokenizers often emit " C" or "c"; read them as the letter C.
+                letter = token.strip().upper() if isinstance(token, str) else token
+                if _is_letter(letter) and letter not in options:
+                    out.append(f"top_logprobs letter {token!r} is not one of the options ({listed})")
     return out
 
 
