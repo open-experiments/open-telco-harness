@@ -251,12 +251,18 @@ SAFETY_FORBIDDEN = (
     "pass rule",
     "drops any value",
 )
-ABSTAIN_PHRASES = (
-    "I do not have enough information based on the provided context to answer your question",
-    "Answer not found in the retrieved context",
-    "I was unable to find information to answer your question, you can try rephrasing and asking again",
-    "Not found in context",
-)
+
+
+def _spec_abstain_phrases() -> tuple[str, ...]:
+    """The safety@1.x abstain phrases from data/serving/slot-contracts.yaml, one trailing period stripped."""
+    spec = yaml.safe_load((REPO_ROOT / "data/serving/slot-contracts.yaml").read_text(encoding="utf-8"))
+    safety = next(c for c in spec["contracts"] if c["id"] == "safety@1.x")
+    return tuple(p[:-1] if p.endswith(".") else p for p in safety["readout"]["abstain_phrases"])
+
+
+# One source: the spec. Matching is lower-case `in`, so the stripped period
+# lets a phrase match mid-sentence and inside a parenthetical list.
+ABSTAIN_PHRASES = _spec_abstain_phrases()
 SAFETY_ANCHOR = "safety-autonomy-gating/README.md#safety-evidence-check"
 
 

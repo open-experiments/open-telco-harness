@@ -641,17 +641,6 @@ DOC_V4 = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "
 DOC_V6 = ipaddress.ip_network("2001:db8::/32")
 ANY_URL = re.compile(r"\(https?://[^)]*\)|https?://\S+")
 SAFETY_ABSTAIN = "I do not have enough information based on the provided context to answer your question."
-DECISION_CALL_KEYS = {
-    '"max_tokens": 1': re.compile(r'"max_tokens"\s*:\s*1(?![\d.])'),
-    '"temperature": 0': re.compile(r'"temperature"\s*:\s*0(?![\d.])'),
-    '"logprobs": true': re.compile(r'"logprobs"\s*:\s*true\b'),
-    '"top_logprobs"': re.compile(r'"top_logprobs"'),
-    '"enable_thinking": false': re.compile(r'"enable_thinking"\s*:\s*false\b'),
-}
-SAFETY_CALL_KEYS = {
-    "/v1/completions": re.compile(r"(?<!/chat)/v1/completions\b"),
-    '"prompt"': re.compile(r'"prompt"'),
-}
 
 
 def h3_raw(section: str, name: str) -> str | None:
@@ -710,19 +699,6 @@ def build_deploy_problems(section: str) -> list[str]:
     if "Deploy" in kinds and "Build" in kinds:
         return []
     return [f"{BUILD_H3} needs at least one Deploy row and one Build row"]
-
-
-def model_call_problems(section: str, slots: set[str]) -> list[str]:
-    """Decision and Safety calls follow their model cards."""
-    call = flat(h3_raw(section, "Model call") or "")
-    out = []
-    if "decision" in slots:
-        out += [f"Decision call lacks {k}" for k, rx in DECISION_CALL_KEYS.items() if not rx.search(call)]
-    if "safety" in slots:
-        out += [f"Safety call lacks {k}" for k, rx in SAFETY_CALL_KEYS.items() if not rx.search(call)]
-        if SAFETY_ABSTAIN not in call:
-            out.append("Safety call lacks the card abstain sentence")
-    return out
 
 
 def data_path_section(path: Path) -> str:
@@ -1092,7 +1068,7 @@ def test_entry_checks_catch_broken_variants(old, new, problem):
 GOOD_DECISION_CALL = """
 ```json
 {"model": "otel-decision", "messages": [{"role": "user", "content": "Gate inc-8812?"}],
- "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 5,
+ "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
  "chat_template_kwargs": {"enable_thinking": false}}
 ```
 """
@@ -1126,7 +1102,6 @@ def test_data_path_guards_pass_on_good_text():
     assert json_fence_problems(text) == []
     assert doc_address_problems(text) == []
     assert build_deploy_problems(text) == []
-    assert model_call_problems(text, {"decision", "safety"}) == []
 
 
 def test_data_path_json_fence_must_parse():
@@ -1163,23 +1138,6 @@ def test_data_path_components_table_needs_both_rows():
     assert "header must be" in build_deploy_problems(data_path_text(table=old_header))[0]
     bad_type = GOOD_BUILD_TABLE.replace("| Deploy |", "| Install |")
     assert "Type must be Deploy or Build" in build_deploy_problems(data_path_text(table=bad_type))[0]
-
-
-def test_data_path_decision_call_follows_the_card():
-    missing = GOOD_DECISION_CALL.replace('"chat_template_kwargs": {"enable_thinking": false}', '"seed": 1')
-    problems = model_call_problems(data_path_text(missing), {"decision"})
-    assert problems == ['Decision call lacks "enable_thinking": false'], problems
-    sixteen = GOOD_DECISION_CALL.replace('"max_tokens": 1,', '"max_tokens": 16,')
-    assert model_call_problems(data_path_text(sixteen), {"decision"}) == ['Decision call lacks "max_tokens": 1']
-
-
-def test_data_path_safety_call_follows_the_card():
-    chat = GOOD_SAFETY_CALL.replace("/v1/completions", "/v1/chat/completions").replace('"prompt"', '"messages"')
-    problems = model_call_problems(data_path_text(chat), {"safety"})
-    assert 'Safety call lacks /v1/completions' in problems
-    assert 'Safety call lacks "prompt"' in problems
-    no_abstain = GOOD_SAFETY_CALL.replace(SAFETY_ABSTAIN, "it abstains")
-    assert model_call_problems(data_path_text(no_abstain), {"safety"}) == ["Safety call lacks the card abstain sentence"]
 
 
 @DATA_PATH_PAGES
@@ -1219,12 +1177,6 @@ def test_no_at_a_glance_and_problem_first(path):
 @FILLED_PAGES
 def test_verification_table_has_no_owner_column(path):
     assert "Owner" not in verification_table(path)[0]
-
-
-@DATA_PATH_PAGES
-def test_data_path_model_calls_follow_the_cards(path):
-    slots = set((front_matter(path) or {}).get("otel_slots") or [])
-    assert model_call_problems(data_path_section(path), slots) == []
 
 
 # ---------- sync sources: each platform fact still parses ----------

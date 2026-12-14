@@ -162,6 +162,30 @@ def test_bite_forbidden_field():
     assert any("forbidden" in p and "tools" in p for p in problems), problems
 
 
+# Carried over from the retired model_call_problems guard (test_use_case_pages.py).
+
+
+def test_bite_decision_without_chat_template_kwargs():
+    body = decision_request()
+    del body["chat_template_kwargs"]
+    problems = fields(body, "decision@2.0")
+    assert any("enable_thinking" in p for p in problems), problems
+
+
+def test_bite_decision_max_tokens_16():
+    problems = fields(decision_request(max_tokens=16), "decision@2.0")
+    assert any("max_tokens" in p for p in problems), problems
+
+
+def test_bite_safety_without_prompt():
+    body = {"model": "otel-safety", "temperature": 0, "max_tokens": 64}
+    problems = fields(body, "safety@1.x")
+    assert any("prompt" in p and "missing" in p for p in problems), problems
+    chat = dict(body, messages=[{"role": "user", "content": "q"}])
+    problems = fields(chat, "safety@1.x")
+    assert any("messages" in p and "forbidden" in p for p in problems), problems
+
+
 def test_bite_unknown_field():
     problems = fields(decision_request(seed=7), "decision@2.0")
     assert any("unknown" in p and "seed" in p for p in problems), problems
@@ -520,6 +544,15 @@ def test_bite_wrong_path(tmp_path):
     findings = run(tmp_path, uc_page(call, ["decision"]))
     assert [f.code for f in findings] == ["DA006"], findings
     assert "/v1/completions" in findings[0].message and "decision@2.0" in findings[0].message
+
+
+def test_bite_safety_on_chat_completions(tmp_path):
+    # Carried over from the retired model_call_problems guard.
+    req = {"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": SAFETY_PROMPT}
+    call = step(1, "`safety`: `POST /v1/chat/completions`, with the card prompt.", req)
+    findings = run(tmp_path, uc_page(call, ["safety"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "/v1/chat/completions" in findings[0].message and "safety@1.x" in findings[0].message
 
 
 def test_bite_lead_in_slot_mismatch(tmp_path):
