@@ -634,6 +634,61 @@ def test_bite_unparseable_fence(tmp_path):
     assert "```json" in text.splitlines()[findings[0].line - 1]
 
 
+def test_bite_request_step_without_lead_in(tmp_path):
+    call = step(1, "Ask for the gate label.", decision_request(), decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "lead-in" in findings[0].message and "/v1/chat/completions" in findings[0].message
+
+
+def test_bite_lead_in_without_path_and_no_earlier_request(tmp_path):
+    call = step(1, "`decision`: with the gate question.", decision_request(), decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "POST" in findings[0].message and "None" not in findings[0].message
+
+
+def test_accepts_follow_up_lead_in_without_path(tmp_path):
+    # "the same messages" after an earlier request of the slot whose path was checked.
+    follow = {"model": "otel-llm", "messages": ["<the messages from step 1, unchanged>"], "tool_choice": "none"}
+    call = (
+        step(1, "`llm`: `POST /v1/chat/completions`, with tools.", LLM_REQUEST, chat_response())
+        + step(2, "`llm`: the same messages, with `tool_choice` `\"none\"`.", follow, chat_response())
+    )
+    assert run(tmp_path, uc_page(call, ["llm-large"])) == []
+
+
+def test_bite_whole_h3_lead_in_names_other_slot(tmp_path):
+    call = "`reranker`: `POST /v1/chat/completions`.\n\n" + fence(decision_request()) + "\n" + fence(decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision", "reranker"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "decision" in findings[0].message and "lead-in" in findings[0].message
+
+
+def test_accepts_bare_post_without_slot(tmp_path):
+    # Un-numbered form: a bare `POST /path` that equals the contract path counts.
+    call = "`POST /v1/chat/completions`\n\n" + fence(SMALL_REQUEST) + "\n" + fence(chat_response())
+    assert run(tmp_path, uc_page(call, ["llm-small"])) == []
+
+
+def test_bite_bare_post_wrong_path(tmp_path):
+    call = "`POST /v1/completions`\n\n" + fence(SMALL_REQUEST) + "\n" + fence(chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-small"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "/v1/chat/completions" in findings[0].message
+
+
+def test_bite_opening_text_lead_in_without_path(tmp_path):
+    # IN-01: opening text before a numbered list never reports "POST None".
+    call = (
+        "`decision`: the gate call.\n\n" + fence(decision_request()) + "\n"
+        + step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
+    )
+    findings = run(tmp_path, uc_page(call, ["decision", "llm-large"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "None" not in findings[0].message, findings
+
+
 def test_bite_unplaced_role(tmp_path):
     call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
     findings = run(tmp_path, uc_page(call, ["llm-small"]))

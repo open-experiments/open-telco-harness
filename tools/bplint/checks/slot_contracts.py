@@ -7,7 +7,10 @@ each placed slot role runs in its front matter field `slot_generations`.
 DA006: a JSON example in Model call does not match its contract. A request
        (an object with "model" and none of the response keys) is matched to a
        contract through its model name; its step lead-in (`slot`: `POST /path`)
-       must name the contract's slot and path. Field rules are checked per
+       must name the contract's slot and path. A request needs a lead-in; a
+       follow-up step's lead-in may leave out the path once an earlier
+       request of the same slot on the page has set it. Without a numbered
+       list, a bare `POST /path` that names no slot also counts. Field rules are checked per
        fence: required (null, "", [] and {} count as missing), forbidden,
        fixed (0 and false differ; a `<...>` placeholder never stands in for a
        fixed value), and unknown fields. Each chat message needs a known role
@@ -534,19 +537,34 @@ def _blocks(lines: list[str], first: int):
     return prose, fences
 
 
+_POST = re.compile(r"`POST\s+(/[^`\s]*)`")
+
+
+def _prose_pairs(prose: list[str]) -> list[tuple[str | None, str]]:
+    """Every lead-in with a path in un-numbered prose; a bare `POST /path` gets slot None."""
+    text = "\n".join(prose)
+    named = [m for m in _LEAD_IN.finditer(text) if m.group(2)]
+    spans = [m.span() for m in named]
+    bare = [m for m in _POST.finditer(text) if not any(a <= m.start() < b for a, b in spans)]
+    return [(m.group(1), m.group(2)) for m in named] + [(None, m.group(1)) for m in bare]
+
+
 def _steps(lines: list[str], first: int) -> list[tuple[list, list, bool]]:
     """(lead-in pairs, fences, numbered) per step; no numbered list means one step."""
     starts = [i for i, ln in enumerate(lines) if _STEP.match(ln)]
     if not starts:
         prose, fences = _blocks(lines, first)
-        pairs = [(m.group(1), m.group(2)) for m in _LEAD_IN.finditer("\n".join(prose)) if m.group(2)]
-        return [(pairs, fences, False)]
+        return [(_prose_pairs(prose), fences, False)]
     out = []
     bounds = [0] + starts + [len(lines)]
     for a, b in zip(bounds, bounds[1:]):
         if a == b:
             continue
         prose, fences = _blocks(lines[a:b], first + a)
+        if a not in starts:
+            # Opening text before the list reads like a page with no list.
+            out.append((_prose_pairs(prose), fences, False))
+            continue
         before = []
         for ln in lines[a:b]:
             if _FENCE_OPEN.match(ln):
@@ -554,7 +572,7 @@ def _steps(lines: list[str], first: int) -> list[tuple[list, list, bool]]:
             before.append(ln)
         m = _LEAD_IN.search("\n".join(before))
         pairs = [(m.group(1), m.group(2))] if m else []
-        out.append((pairs, fences, a in starts))
+        out.append((pairs, fences, True))
     return out
 
 
@@ -660,16 +678,26 @@ def _fence_findings(doc, steps, gens) -> list:
                 c = contract(f"{role}@{gens[role]}")
                 slot = otel_slot(role)
                 problems = []
+                want = f"`{slot}`: `POST {c['path']}`"
                 if numbered:
+                    if not pairs:
+                        problems.append(f"the step holding this request needs a lead-in {want}")
                     for lead_slot, path in pairs:
                         if lead_slot != slot:
-                            problems.append(f"the step lead-in names `{lead_slot}`, but model '{body.get('model')}' is the `{slot}` slot")
+                            problems.append(f"the step lead-in names `{lead_slot}`, but model '{model}' is the `{slot}` slot")
                         elif path and path != c["path"]:
                             problems.append(f"the step lead-in says POST {path}; the contract path is POST {c['path']}")
+                        elif not path and slot not in recent:
+                            problems.append(
+                                f"the step lead-in names no POST path and no earlier `{slot}` request on the page sets one; use {want}"
+                            )
                 else:
-                    paths = [p for s, p in pairs if s == slot]
-                    if paths and c["path"] not in paths:
-                        problems.append(f"the `{slot}` lead-in says POST {paths[0]}; the contract path is POST {c['path']}")
+                    named = [p for s, p in pairs if s == slot]
+                    bare = [p for s, p in pairs if s is None]
+                    if named and c["path"] not in named:
+                        problems.append(f"the `{slot}` lead-in says POST {named[0]}; the contract path is POST {c['path']}")
+                    elif not named and c["path"] not in bare:
+                        problems.append(f"no lead-in {want} names the path of this request")
                 problems += field_problems(body, c["request"], c["model_alias"])
                 problems += _template_messages(c, body)
                 report(line, c["id"], problems)
