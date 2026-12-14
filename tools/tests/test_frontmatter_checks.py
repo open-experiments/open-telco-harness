@@ -103,11 +103,11 @@ DATA_PATH_BODY = """### Source and feed
 Each request makes one LLM call and one Safety call per request.
 
 ```json
-{"model": "otel-llm", "messages": [{"role": "user", "content": "Triage wid-0001"}]}
+{"model": "otel-llm-small", "messages": [{"role": "user", "content": "Triage wid-0001"}]}
 ```
 
 ```json
-{"choices": [{"message": {"role": "assistant", "content": "Label: power"}}]}
+{"choices": [{"index": 0, "message": {"role": "assistant", "content": "Label: power"}, "finish_reason": "stop"}]}
 ```
 
 ### Output and destination
@@ -160,10 +160,22 @@ def use_case_fm(**overrides):
     if "wave" not in overrides and not isinstance(fm.get("idea"), dict):
         # The wave that agrees with the ceiling (WV001); idea pages carry none.
         fm["wave"] = WAVE_FOR_CEILING.get(fm.get("autonomy_ceiling"), 2)
+    if "slot_generations" not in overrides and isinstance(fm.get("placement"), dict):
+        # The in-use generation of every placed role (DA007); no placement, no key.
+        fm["slot_generations"] = slot_generations_for(fm["placement"])
     return fm
 
 
 WAVE_FOR_CEILING = {"inform": 1, "act-within-policy": 3}
+# In-use generation per role (data/serving/slot-contracts.yaml); others are 1.x.
+GENERATION_FOR_ROLE = {"llm-large": "2.0", "decision": "2.0"}
+
+
+def slot_generations_for(placement):
+    """The `slot_generations` map matching every role a placement runs."""
+    runs = [t.get("runs") for t in placement.values() if isinstance(t, dict)]
+    roles = {r for rs in runs if isinstance(rs, list) for r in rs if isinstance(r, str)}
+    return {r: GENERATION_FOR_ROLE.get(r, "1.x") for r in sorted(roles)}
 
 
 def platform_fm(**overrides):
@@ -186,13 +198,48 @@ def platform_fm(**overrides):
 UC_DEPLOY_VERIFY = "Link the how-to steps.\n\n- Agent-school: 301 (fictional link target)"
 
 
-def use_case_sections(ceiling="recommend-with-approval"):
+# One request per role that meets its in-use slot contract (DA006), for pages
+# that do not place llm-small. `<...>` values are placeholders the check accepts.
+SLOT_REQUESTS = {
+    "llm-large": '{"model": "otel-llm", "messages": [{"role": "user", "content": "Triage wid-0001"}]}',
+    "decision": (
+        '{"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,'
+        ' "chat_template_kwargs": {"enable_thinking": false}, "messages": "<decision prompt>"}'
+    ),
+    "classification": '{"model": "otel-classification", "input": "Triage wid-0001"}',
+    "embedding": '{"model": "otel-embedding", "input": "Triage wid-0001", "encoding_format": "float"}',
+    "reranker": '{"model": "otel-reranker", "query": "Triage wid-0001", "documents": ["<passage>"], "top_n": 1}',
+    "safety": '{"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": "<card prompt>"}',
+}
+DEFAULT_FENCES = """```json
+{"model": "otel-llm-small", "messages": [{"role": "user", "content": "Triage wid-0001"}]}
+```
+
+```json
+{"choices": [{"index": 0, "message": {"role": "assistant", "content": "Label: power"}, "finish_reason": "stop"}]}
+```"""
+
+
+def placed_roles(fm) -> set[str]:
+    """The roles a front matter's placement runs (empty without placement)."""
+    placement = fm.get("placement")
+    return set(slot_generations_for(placement)) if isinstance(placement, dict) else set()
+
+
+def use_case_sections(ceiling="recommend-with-approval", roles=None):
     """Use-case sections in budget order; use-case pages have no At a glance.
 
     A ceiling that cannot write (inform, notify) drops the Concurrency and
-    approvals H3, which DA004 allows on write-capable pages only.
+    approvals H3, which DA004 allows on write-capable pages only. `roles`
+    (the placed roles) swaps the default llm-small request and response for
+    one request of a placed role when the page does not place llm-small.
     """
     data_path = DATA_PATH_BODY
+    if roles is not None and "llm-small" not in roles:
+        role = next((r for r in SLOT_REQUESTS if r in roles), None)
+        assert role, f"no request for roles {sorted(roles)}"
+        assert DEFAULT_FENCES in data_path
+        data_path = data_path.replace(DEFAULT_FENCES, "```json\n" + SLOT_REQUESTS[role] + "\n```")
     if ceiling not in ("recommend-with-approval", "act-within-policy"):
         data_path = data_path.replace(CONCURRENCY_BLOCK + "\n", "")
     return {
@@ -404,7 +451,7 @@ def classify_fm(**adaptation):
 
 def ad001(tmp_path, fm):
     """The AD001 messages joined; every finding must be AD001."""
-    findings = lint(tmp_path, render(fm, use_case_sections()))
+    findings = lint(tmp_path, render(fm, use_case_sections(roles=placed_roles(fm))))
     assert findings and set(codes(findings)) == {"AD001"}, [f"{f.code} {f.message}" for f in findings]
     return " | ".join(f.message for f in findings)
 
@@ -532,7 +579,8 @@ def no_llm_fm(rung, slots=None, placement=None, **adaptation):
 
 
 def test_configure_rung_passes_without_llm(tmp_path):
-    assert lint(tmp_path, render(no_llm_fm("configure"), use_case_sections())) == []
+    fm = no_llm_fm("configure")
+    assert lint(tmp_path, render(fm, use_case_sections(roles=placed_roles(fm)))) == []
 
 
 @pytest.mark.parametrize("rung", ["skills", "retrieval"])
@@ -557,7 +605,8 @@ def _no_llm_classify(rung):
 
 def test_head_retrain_without_llm_passes(tmp_path):
     # A retraining rung needs the Classification slot, not an LLM.
-    assert lint(tmp_path, render(_no_llm_classify("head-retrain"), use_case_sections())) == []
+    fm = _no_llm_classify("head-retrain")
+    assert lint(tmp_path, render(fm, use_case_sections(roles=placed_roles(fm)))) == []
 
 
 def test_configure_with_classification_is_ad001(tmp_path):
@@ -579,7 +628,7 @@ def test_rag_corpus_without_llm_is_ad001(tmp_path):
     fm["adaptation"]["bring"] = [_item("gate-policy")]
     assert "expertise 'corpus' must be listed if and only if 'embedding' and 'llm'" in ad001(tmp_path, fm)
     fm["adaptation"]["expertise"] = ["golden-set"]
-    assert lint(tmp_path, render(fm, use_case_sections())) == []
+    assert lint(tmp_path, render(fm, use_case_sections(roles=placed_roles(fm)))) == []
 
 
 def test_skills_without_llm_is_ad001(tmp_path):

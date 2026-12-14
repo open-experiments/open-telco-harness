@@ -29,6 +29,7 @@ card:
   audience: "Fictional demo engineers and their business owner"
   measures: ["Time to first triage"]
   risk: "A wrong fictional label slows the fix until an engineer catches it."
+slot_generations: {llm-small: "1.x", safety: "1.x"}
 placement:
   regional:
     runs: ["llm-small", "safety"]
@@ -77,11 +78,11 @@ The demo runtime is a Technology Preview, so the demo gateway (GA) fronts it and
 Each request makes two model calls: one LLM call and one Safety call per request.
 
 ```json
-{"model": "otel-llm", "messages": [{"role": "user", "content": "Triage fictional alarm wid-0001"}]}
+{"model": "otel-llm-small", "messages": [{"role": "user", "content": "Triage fictional alarm wid-0001"}]}
 ```
 
 ```json
-{"choices": [{"message": {"role": "assistant", "content": "Label: power; reason: fictional supply alarm"}}]}
+{"choices": [{"index": 0, "message": {"role": "assistant", "content": "Label: power; reason: fictional supply alarm"}, "finish_reason": "stop"}]}
 ```
 
 ### Output and destination

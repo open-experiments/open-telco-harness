@@ -29,6 +29,7 @@ card:
   audience: "Fictional demo engineers and their business owner"
   measures: ["Time to answer"]
   risk: "A wrong fictional answer misleads an engineer until they check the corpus."
+slot_generations: {llm-small: "1.x"}
 placement:
   core:
     runs: ["llm-small"]
@@ -75,11 +76,11 @@ The `llm` slot answers from the widget manual and cites the page, and nothing ch
 Each request makes one model call: one LLM call per request.
 
 ```json
-{"model": "otel-llm", "messages": [{"role": "user", "content": "Rated voltage of wid-0042?"}]}
+{"model": "otel-llm-small", "messages": [{"role": "user", "content": "Rated voltage of wid-0042?"}]}
 ```
 
 ```json
-{"choices": [{"message": {"role": "assistant", "content": "12 V, per the widget manual page 4"}}]}
+{"choices": [{"index": 0, "message": {"role": "assistant", "content": "12 V, per the widget manual page 4"}, "finish_reason": "stop"}]}
 ```
 
 ### Output and destination

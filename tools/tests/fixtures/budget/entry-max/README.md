@@ -31,6 +31,7 @@ card:
   audience: "Fictional operations engineers, approvers, and risk owners"
   measures: ["Mean time to identify", "Fixes approved unchanged"]
   risk: "A wrong cause label sends engineers down the wrong path until review."
+slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
 placement:
   far-edge:
     runs: []
@@ -101,7 +102,7 @@ Every source is read-only.
 `reranker`: `POST /rerank`, with the query and the top 20 passages; the best five go on.
 `safety`: `POST /v1/completions`, with a "prompt" built from the card template; on thin context it answers "I do not have enough information based on the provided context to answer your question."
 `llm`: `POST /v1/chat/completions`, with the window, the passages, and the read-only tool list.
-`decision`: `POST /v1/chat/completions`, with "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 5, and "chat_template_kwargs": {"enable_thinking": false}.
+`decision`: `POST /v1/chat/completions`, with "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64, and "chat_template_kwargs": {"enable_thinking": false}.
 
 Each window makes six model calls, all carrying the window id.
 
@@ -110,7 +111,7 @@ Each window makes six model calls, all carrying the window id.
 ```
 
 ```json
-{"choices": [{"message": {"role": "assistant", "content": "Cause: supply loss; propose restart of wid-0117"}}]}
+{"choices": [{"index": 0, "message": {"role": "assistant", "content": "Cause: supply loss; propose restart of wid-0117"}, "finish_reason": "stop"}]}
 ```
 
 ### Output and destination

@@ -6,6 +6,7 @@ import pytest
 
 from tools.tests.test_frontmatter_checks import (
     CONCURRENCY_BLOCK,
+    SLOT_REQUESTS,
     codes,
     lint,
     platform_fm,
@@ -28,7 +29,7 @@ SUBHEADINGS = [
 CHAT_CALL = (
     "`POST /v1/chat/completions`\n\n"
     "```json\n"
-    '{"model": "otel-llm", "messages": [{"role": "user", "content": "Summarise inc-8812"}]}\n'
+    '{"model": "otel-llm-small", "messages": [{"role": "user", "content": "Summarise inc-8812"}]}\n'
     "```\n"
 )
 
@@ -119,9 +120,19 @@ def test_chat_completions_does_not_satisfy_safety(tmp_path):
     assert len(findings) == 1 and "safety" in findings[0].message
 
 
+def slot_call(endpoint, role):
+    """A Model call with one request that meets the role's slot contract (DA006)."""
+    return f"`POST {endpoint}`\n\n```json\n{SLOT_REQUESTS[role]}\n```\n"
+
+
+def slot_page(body, role):
+    """A page whose only slot and placed role is `role`."""
+    fm = use_case_fm(otel_slots=[role], placement={"regional": {"runs": [role], "note": ""}})
+    return page(body, fm=fm)
+
+
 def test_safety_completions_passes(tmp_path):
-    call = '`POST /v1/completions`\n\n```json\n{"prompt": "Is this safe?"}\n```\n'
-    assert da(tmp_path, page(data_body(call), slots=("safety",))) == []
+    assert da(tmp_path, slot_page(data_body(slot_call("/v1/completions", "safety")), "safety")) == []
 
 
 def test_decision_without_top_logprobs_is_da002(tmp_path):
@@ -130,8 +141,8 @@ def test_decision_without_top_logprobs_is_da002(tmp_path):
 
 
 def test_decision_with_top_logprobs_passes(tmp_path):
-    call = CHAT_CALL.replace('"messages"', '"top_logprobs": 5, "messages"')
-    assert da(tmp_path, page(data_body(call), slots=("decision",))) == []
+    call = slot_call("/v1/chat/completions", "decision")
+    assert da(tmp_path, slot_page(data_body(call), "decision")) == []
 
 
 @pytest.mark.parametrize(
@@ -140,8 +151,7 @@ def test_decision_with_top_logprobs_passes(tmp_path):
 )
 def test_pooling_slots_need_their_endpoint(tmp_path, slot, token):
     assert len(da(tmp_path, page(data_body(CHAT_CALL), slots=(slot,)), "DA002")) == 1
-    call = f'`POST {token}`\n\n```json\n{{"input": "a"}}\n```\n'
-    assert da(tmp_path, page(data_body(call), slots=(slot,))) == []
+    assert da(tmp_path, slot_page(data_body(slot_call(token, slot)), slot)) == []
 
 
 def test_model_call_without_json_fence_is_da002(tmp_path):
