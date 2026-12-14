@@ -647,3 +647,83 @@ def test_bite_slot_generations_schema(tmp_path):
     for bad in ({"llm": "2.0"}, {"llm-small": "two"}, {}):
         fm = use_case_fm(slot_generations=bad)
         assert "FM002" in [f.code for f in lint(tmp_path, render(fm, use_case_sections()))], bad
+
+
+# ---- real catalog pages: generations declared and every fence matches ----------
+
+import functools  # noqa: E402
+
+import pytest  # noqa: E402
+
+from tools.bplint.checks import frontmatter  # noqa: E402
+from tools.bplint.cli import load_context  # noqa: E402
+from tools.bplint.markdown import parse_doc  # noqa: E402
+from tools.tests.conftest import read_page, use_case_pages  # noqa: E402
+
+CATALOG_PAGES = use_case_pages()
+EXPECTED_PAGES = 29
+EXPECTED_REQUESTS = 121  # plan-01 snapshot: 122 Model call objects carry model; one is a response
+
+
+def _slug(path) -> str:
+    return path.parent.name
+
+
+PAGES = pytest.mark.parametrize("path", CATALOG_PAGES, ids=_slug)
+
+
+@functools.lru_cache(maxsize=1)
+def _repo_ctx():
+    return load_context()
+
+
+def _real_doc(path):
+    """The page parsed as bplint parses it, with the front matter flags set; read-only."""
+    doc = parse_doc(path, read_page(path), display=str(path), is_blueprint=True)
+    ctx = _repo_ctx()
+    frontmatter.check_type_binding(doc, ctx)
+    frontmatter.check(doc, ctx)
+    return doc
+
+
+def _model_call_kinds(doc) -> list[str]:
+    """The plan-01 kind of every parsed JSON fence under Data path and build > Model call."""
+    sec = next(s for s in doc.sections if s.level == 2 and s.title == sc.SECTION)
+    subs = sc._subsections(sec)
+    idx = next(n for n, (t, _, _) in enumerate(subs) if t == sc.MODEL_CALL)
+    lines = sec.body_text.splitlines()
+    start = subs[idx][1] - sec.body_line + 1
+    end = subs[idx + 1][1] - sec.body_line if idx + 1 < len(subs) else len(lines)
+    return [sc._kind(body) for _, fences, _ in sc._steps(lines[start:end], start) for _, body in fences]
+
+
+@PAGES
+def test_pages_declare_generations(path):
+    doc = _real_doc(path)
+    assert "schema_invalid" not in doc.flags, path
+    gens = doc.front_matter.get("slot_generations")
+    assert isinstance(gens, dict), f"{_slug(path)}: no slot_generations"
+    assert set(gens) == sc._roles(doc.front_matter), _slug(path)
+    for role, gen in gens.items():
+        c = sc.contract(f"{role}@{gen}")
+        assert c is not None and c.get("status") == "in-use", f"{_slug(path)}: {role}@{gen}"
+        assert gen == GENERATIONS[role], f"{_slug(path)}: {role}@{gen}"
+
+
+@PAGES
+def test_pages_no_candidate_generation(path):
+    gens = _real_doc(path).front_matter.get("slot_generations") or {}
+    candidates = [f"{r}@{g}" for r, g in gens.items() if (sc.contract(f"{r}@{g}") or {}).get("status") == "candidate"]
+    assert candidates == [], f"{_slug(path)}: {candidates}"
+
+
+@PAGES
+def test_pages_fences_match_contracts(path):
+    findings = sc.check(_real_doc(path), _repo_ctx())
+    assert [f for f in findings if f.code in (sc.CODE_FENCE, sc.CODE_GENERATION)] == [], findings
+
+
+def test_pages_count():
+    assert len(CATALOG_PAGES) == EXPECTED_PAGES
+    requests = sum(_model_call_kinds(_real_doc(p)).count("request") for p in CATALOG_PAGES)
+    assert requests == EXPECTED_REQUESTS
