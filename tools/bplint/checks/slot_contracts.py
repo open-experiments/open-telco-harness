@@ -461,6 +461,33 @@ def _chat_message(request, response) -> list[str]:
     return out
 
 
+# Wording that reads as "I cannot answer"; such a Safety text must use a card phrase.
+_ABSTAIN_WORDING = re.compile(
+    r"\b(?:I (?:do not|don't|cannot|can't|could not|couldn't|am unable to|was unable to)\b"
+    r"|not (?:found|enough)\b|insufficient\b|unable to (?:find|answer)\b)",
+    re.IGNORECASE,
+)
+
+
+def _abstain_phrase(phrases: list[str], response) -> list[str]:
+    """An abstaining Safety text must start with one of the card's abstain phrases.
+
+    One leading space is stripped first (the completions output starts with it).
+    A text abstains when it holds a card phrase anywhere or reads as an abstain.
+    """
+    out = []
+    for choice in _items(response, "choices"):
+        text = choice.get("text")
+        if not isinstance(text, str) or is_placeholder(text):
+            continue
+        body = text[1:] if text.startswith(" ") else text
+        if any(body.startswith(p) for p in phrases):
+            continue
+        if any(p.lower() in body.lower() for p in phrases) or _ABSTAIN_WORDING.search(body):
+            out.append(f"choices[].text {text!r} reads as an abstain but does not start with one of the card's abstain phrases")
+    return out
+
+
 READOUTS = {
     "logprob-letters": _logprob_letters,
     "classify-probs": _classify_probs,
@@ -472,7 +499,10 @@ READOUTS = {
 
 def readout_problems(contract: dict, request, response) -> list[str]:
     """Cross-checks on a response; request-dependent checks skip an absent request."""
-    kind = (contract.get("readout") or {}).get("kind")
+    readout = contract.get("readout") or {}
+    kind = readout.get("kind")
+    if kind == "abstain-phrase":
+        return _abstain_phrase(readout.get("abstain_phrases") or [], response)
     check = READOUTS.get(kind)
     if check is None or not isinstance(response, dict):
         return []

@@ -413,6 +413,29 @@ def test_bite_content_differs_from_first_token():
     assert problems, problems
 
 
+ABSTAIN = "I do not have enough information based on the provided context to answer your question."
+
+
+def safety_response(text):
+    return {"id": "cmpl-1", "object": "text_completion", "choices": [{"index": 0, "text": text, "finish_reason": "stop"}]}
+
+
+def test_accepts_safety_abstain_and_answer():
+    for text in (" " + ABSTAIN, ABSTAIN, " Not found in context", " The BGP flaps follow CRC errors on xe-0/1/0.", "<the answer>"):
+        assert readout("safety@1.x", None, safety_response(text)) == [], text
+
+
+def test_bite_safety_abstain_wording_off_card():
+    for text in (" I don't know.", " Sorry, the answer was not found.", " Insufficient context to answer."):
+        problems = readout("safety@1.x", None, safety_response(text))
+        assert len(problems) == 1 and "abstain" in problems[0], (text, problems)
+
+
+def test_bite_safety_abstain_phrase_not_first():
+    problems = readout("safety@1.x", None, safety_response(" Sorry. " + ABSTAIN))
+    assert len(problems) == 1 and "abstain" in problems[0], problems
+
+
 def test_bite_num_classes_mismatch():
     resp = {"object": "list", "data": [{"index": 0, "label": "x", "probs": [0.5, 0.5], "num_classes": 3}]}
     problems = readout("classification@1.x", None, resp)
