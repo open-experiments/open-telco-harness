@@ -382,3 +382,268 @@ def test_readouts_never_raise_on_odd_shapes():
         for body in odd:
             sc.readout_problems(c, {"messages": 3, "documents": 2}, copy.deepcopy(body))
             sc.field_problems(copy.deepcopy(body), c["response"])
+
+
+# ---- page checks: fence attribution and slot_generations ----------------------
+
+import json  # noqa: E402
+
+from tools.tests.test_data_path import data_body, page  # noqa: E402
+from tools.tests.test_frontmatter_checks import (  # noqa: E402
+    ctx_for,
+    make_doc,
+    platform_fm,
+    platform_sections,
+    render,
+    use_case_fm,
+    use_case_sections,
+)
+
+GENERATIONS = {"llm-large": "2.0", "llm-small": "1.x", "decision": "2.0", "safety": "1.x",
+               "classification": "1.x", "embedding": "1.x", "reranker": "1.x"}  # fmt: skip
+LLM_REQUEST = {"model": "otel-llm", "messages": [{"role": "user", "content": "Triage wid-0001"}]}
+SMALL_REQUEST = {"model": "otel-llm-small", "temperature": 0, "messages": [{"role": "user", "content": "Summarise wid-0001"}]}
+
+
+def fence(body, indent=""):
+    return f"{indent}```json\n{indent}{json.dumps(body)}\n{indent}```\n"
+
+
+def step(n, lead, *bodies):
+    fences = "\n".join(fence(b, "    ") for b in bodies)
+    return f"{n}. **Step {n}.** {lead}\n\n{fences}\n"
+
+
+def uc_fm(roles, generations="default", **over):
+    slots = sorted({"llm" if r.startswith("llm-") else r for r in roles})
+    if generations == "default":
+        generations = {r: GENERATIONS[r] for r in roles}
+    return use_case_fm(
+        otel_slots=slots,
+        placement={"regional": {"runs": list(roles), "note": ""}},
+        slot_generations=generations,
+        **over,
+    )
+
+
+def uc_page(model_call, roles, generations="default", **over):
+    return page(data_body(model_call), fm=uc_fm(roles, generations, **over))
+
+
+def run(tmp_path, text):
+    return sc.check(make_doc(tmp_path, text), ctx_for(tmp_path))
+
+
+def found(findings, code):
+    return [f for f in findings if f.code == code]
+
+
+def decision_steps(response=None):
+    return step(1, "`decision`: `POST /v1/chat/completions`, with the gate question.",
+                decision_request(), response if response is not None else decision_response())
+
+
+def test_accepts_numbered_steps(tmp_path):
+    call = decision_steps() + step(2, "`llm`: `POST /v1/chat/completions`, with the alarm.", LLM_REQUEST, chat_response())
+    assert run(tmp_path, uc_page(call, ["llm-large", "decision"])) == []
+
+
+def test_accepts_same_call_step(tmp_path):
+    call = decision_steps() + step(2, "`decision`: the same call with three options.", decision_response(("B", "A")))
+    assert run(tmp_path, uc_page(call, ["decision"])) == []
+
+
+def test_accepts_two_llm_tiers(tmp_path):
+    call = (
+        step(1, "`llm`: `POST /v1/chat/completions`, with no tools.", SMALL_REQUEST, chat_response())
+        + step(2, "`llm`: `POST /v1/chat/completions`, with tools.", LLM_REQUEST, chat_response())
+    )
+    assert run(tmp_path, uc_page(call, ["llm-small", "llm-large"])) == []
+
+
+def test_accepts_response_with_model_key(tmp_path):
+    req = {"model": "otel-embedding", "encoding_format": "float", "input": ["a"]}
+    resp = {"object": "list", "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}], "model": "otel-embedding"}
+    call = "`embedding`: `POST /v1/embeddings`, with the templates.\n\n" + fence(req) + "\n" + fence(resp)
+    assert run(tmp_path, uc_page(call, ["embedding"])) == []
+
+
+def test_accepts_whole_h3_lead_ins(tmp_path):
+    call = (
+        "`classification`: `POST /classify`, with the window text.\n"
+        "`embedding`: `POST /v1/embeddings`; `reranker`: `POST /rerank`.\n"
+        "`llm`: `POST /v1/chat/completions`, with the window and the tools.\n\n"
+        + fence(LLM_REQUEST) + "\n" + fence(chat_response())
+    )
+    roles = ["llm-large", "classification", "embedding", "reranker"]
+    assert run(tmp_path, uc_page(call, roles)) == []
+
+
+def test_accepts_placement_absent(tmp_path):
+    fm = use_case_fm(placement=None, slot_generations={"decision": "2.5"})
+    text = page(data_body(step(1, "`decision`: `POST /v1/completions`.", {"model": "otel-nope"})), fm=fm)
+    assert run(tmp_path, text) == []
+
+
+def test_accepts_qualified_lead_in(tmp_path):
+    call = (
+        step(1, "`llm` (small): `POST /v1/chat/completions`, with no tools.", SMALL_REQUEST, chat_response())
+        + step(2, "`llm` (31B): `POST /v1/chat/completions`, with tools.", LLM_REQUEST, chat_response())
+    )
+    assert run(tmp_path, uc_page(call, ["llm-small", "llm-large"])) == []
+    bad = call.replace("`llm` (31B): `POST /v1/chat/completions`", "`llm` (31B): `POST /v1/completions`")
+    findings = run(tmp_path, uc_page(bad, ["llm-small", "llm-large"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "/v1/completions" in findings[0].message
+
+
+def test_accepts_platform_page(tmp_path):
+    assert run(tmp_path, render(platform_fm(), platform_sections())) == []
+
+
+def test_bite_unknown_alias(tmp_path):
+    req = dict(LLM_REQUEST, model="otel-llm-31b")
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", req, chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-large"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "otel-llm-31b" in findings[0].message
+
+
+def test_bite_unplaced_role(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-small"]))
+    assert found(findings, "DA006") and "llm-large" in found(findings, "DA006")[0].message, findings
+
+
+def test_bite_wrong_path(tmp_path):
+    call = step(1, "`decision`: `POST /v1/completions`, with the gate question.", decision_request(), decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "/v1/completions" in findings[0].message and "decision@2.0" in findings[0].message
+
+
+def test_bite_lead_in_slot_mismatch(tmp_path):
+    call = step(1, "`safety`: `POST /v1/chat/completions`.", decision_request(), decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision", "safety"]))
+    assert found(findings, "DA006"), findings
+    assert any("safety" in f.message for f in findings), findings
+
+
+def test_bite_request_fields_on_page(tmp_path):
+    call = step(1, "`decision`: `POST /v1/chat/completions`.", decision_request(top_logprobs=5), decision_response())
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    text = uc_page(call, ["decision"])
+    assert "```json" in text.splitlines()[findings[0].line - 1]
+    assert json.dumps(decision_request(top_logprobs=5)) in text.splitlines()[findings[0].line]
+
+
+def test_bite_template_on_page(tmp_path):
+    req = decision_request()
+    req["messages"][1]["content"] = DECISION_USER.replace("Options:", "Choices:")
+    findings = run(tmp_path, uc_page(step(1, "`decision`: `POST /v1/chat/completions`.", req, decision_response()), ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+
+
+def test_bite_missing_template_message(tmp_path):
+    req = decision_request(messages=[{"role": "user", "content": DECISION_USER}])
+    findings = run(tmp_path, uc_page(step(1, "`decision`: `POST /v1/chat/completions`.", req, decision_response()), ["decision"]))
+    assert any("system" in f.message for f in found(findings, "DA006")), findings
+
+
+def test_bite_response_missing_required(tmp_path):
+    resp = chat_response()
+    del resp["choices"][0]["finish_reason"]
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", SMALL_REQUEST, resp)
+    findings = run(tmp_path, uc_page(call, ["llm-small"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "finish_reason" in findings[0].message
+
+
+def test_bite_readout_on_page(tmp_path):
+    findings = run(tmp_path, uc_page(decision_steps(decision_response(("C", "F"))), ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+
+
+def test_bite_wrong_response_envelope(tmp_path):
+    findings = run(tmp_path, uc_page(decision_steps({"answers": []}), ["decision"]))
+    assert found(findings, "DA006"), findings
+    assert all(f.code == "DA006" for f in findings)
+    assert any("answers" in f.message for f in findings), findings
+
+
+def test_bite_orphan_response(tmp_path):
+    call = decision_steps() + step(2, "`reranker`: the same call.", {"results": [{"index": 0, "relevance_score": 0.5}]})
+    findings = run(tmp_path, uc_page(call, ["decision", "reranker"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+
+
+def test_bite_orphan_response_without_lead_in(tmp_path):
+    call = "`POST /v1/chat/completions`\n\n" + fence(chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-large"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+
+
+def test_bite_whole_h3_wrong_path(tmp_path):
+    call = (
+        "`classification`: `POST /classify`, with the window text.\n"
+        "`llm`: `POST /v1/completions`, with the window.\n\n" + fence(LLM_REQUEST) + "\n" + fence(chat_response())
+    )
+    findings = run(tmp_path, uc_page(call, ["llm-large", "classification"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+
+
+def test_bite_missing_generation(tmp_path):
+    call = step(1, "`llm`: `POST /v1/completions`.", dict(LLM_REQUEST, model="otel-nope"))
+    findings = run(tmp_path, uc_page(call, ["llm-large"], generations=None))
+    assert [f.code for f in findings] == ["DA007"], findings
+    assert "slot_generations" in findings[0].message
+
+
+def test_bite_generation_keys_differ_from_placement(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-large", "safety"], generations={"llm-large": "2.0", "decision": "2.0"}))
+    assert [f.code for f in findings] == ["DA007"], findings
+    assert "safety" in findings[0].message and "decision" in findings[0].message
+
+
+def test_bite_unknown_generation(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-large"], generations={"llm-large": "3.0"}))
+    assert [f.code for f in findings] == ["DA007"], findings
+    assert "llm-large@3.0" in findings[0].message
+
+
+def test_bite_candidate_generation(tmp_path):
+    findings = run(tmp_path, uc_page(decision_steps(), ["decision"], generations={"decision": "2.5"}))
+    assert [f.code for f in findings] == ["DA007"], findings
+    assert "candidate" in findings[0].message and "decision@2.5" in findings[0].message
+
+
+def test_bite_candidate_generation_without_data_path(tmp_path):
+    secs = use_case_sections()
+    secs.pop("Data path and build")
+    findings = run(tmp_path, render(uc_fm(["decision"], {"decision": "2.5"}), secs))
+    assert [f.code for f in findings] == ["DA007"], findings
+    assert "candidate" in findings[0].message
+
+
+def test_accepts_missing_generation_without_data_path(tmp_path):
+    secs = use_case_sections()
+    secs.pop("Data path and build")
+    assert run(tmp_path, render(uc_fm(["decision"], None), secs)) == []
+
+
+def test_accepts_slot_generations_in_schema(tmp_path):
+    from tools.tests.test_frontmatter_checks import lint
+
+    fm = use_case_fm(slot_generations={"llm-small": "1.x"})
+    assert [f.code for f in lint(tmp_path, render(fm, use_case_sections()))] == []
+
+
+def test_bite_slot_generations_schema(tmp_path):
+    from tools.tests.test_frontmatter_checks import lint
+
+    for bad in ({"llm": "2.0"}, {"llm-small": "two"}, {}):
+        fm = use_case_fm(slot_generations=bad)
+        assert "FM002" in [f.code for f in lint(tmp_path, render(fm, use_case_sections()))], bad

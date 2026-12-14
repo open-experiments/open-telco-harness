@@ -25,6 +25,9 @@ DA005: Model call says, outside code fences, how many model calls each
        call" or a slot call such as "31B call"), and either starts "Each ...
        makes" or ends "per <unit>". "Tool calls per request" or "API calls"
        do not count.
+
+DA006 and DA007 (Model call examples against the slot contracts, and the
+slot_generations field) live in slot_contracts.py.
 """
 
 from __future__ import annotations

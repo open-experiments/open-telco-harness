@@ -190,6 +190,13 @@
         "risk": { "description": "15 words or fewer.", "type": "string", "pattern": "^\\s*\\S+(?:\\s+\\S+){0,14}\\s*$" }
       }
     },
+    "slot_generations": {
+      "description": "The generation each placed slot role runs, keyed by slot role: 2.0 or 1.x, as data/serving/slot-contracts.yaml lists. bplint DA007 requires it on use-case pages and checks it against placement; DA006 checks each Model call example against the contract it names.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "common.schema.json#/$defs/slot_role" },
+      "additionalProperties": { "type": "string", "pattern": "^(1\\.x|[0-9]+\\.[0-9]+)$" }
+    },
     "placement": {
       "description": "Slot roles that run at each tier. bplint checks the map against otel_slots and placement_tier.",
       "type": "object",

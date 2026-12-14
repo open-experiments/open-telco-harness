@@ -30,6 +30,9 @@ import re
 from pathlib import Path
 
 from ..loader import load_yaml
+from ..report import Finding
+from . import structure_type
+from .data_path import MODEL_CALL, SECTION, _subsections
 
 CODE_FENCE = "DA006"
 CODE_GENERATION = "DA007"
@@ -412,3 +415,219 @@ def readout_problems(contract: dict, request, response) -> list[str]:
     if check is None or not isinstance(response, dict):
         return []
     return check(request if isinstance(request, dict) else None, response)
+
+
+# ---- pages ------------------------------------------------------------------
+
+# A step lead-in: `slot`, an optional "(qualifier)", a colon, and an optional
+# `POST /path`. The qualifier never picks the tier; the request's model does.
+_LEAD_IN = re.compile(
+    r"`(llm|embedding|reranker|safety|decision|classification)`(?:\s*\([^)\n]*\))?:[ \t]*(?:`POST\s+(/[^`\s]*)`)?"
+)
+_STEP = re.compile(r"^\d+\.\s")
+_FENCE_OPEN = re.compile(r"^[ \t]*(```|~~~)[ \t]*(\w*)")
+
+
+def _kind(body) -> str:
+    """request, tool_result, tool_call, or response (the plan-01 partition)."""
+    if isinstance(body, dict):
+        if "model" in body and not any(k in body for k in RESPONSE_KEYS):
+            return "request"
+        if body.get("role") == "tool":
+            return "tool_result"
+        if set(body) == {"id", "type", "function"}:
+            return "tool_call"
+    return "response"
+
+
+def _blocks(lines: list[str], first: int):
+    """(prose lines, [(file line, parsed body)]) for one step; unparseable fences are skipped."""
+    prose, fences, i = [], [], 0
+    while i < len(lines):
+        m = _FENCE_OPEN.match(lines[i])
+        if not m:
+            prose.append(lines[i])
+            i += 1
+            continue
+        marker, lang, start = m.group(1), m.group(2), i
+        i += 1
+        content = []
+        while i < len(lines) and lines[i].strip() != marker:
+            content.append(lines[i])
+            i += 1
+        i += 1
+        if lang == "json":
+            try:
+                fences.append((first + start, json.loads("\n".join(content))))
+            except ValueError:
+                pass  # the JSON-parse page test reports it
+    return prose, fences
+
+
+def _steps(lines: list[str], first: int) -> list[tuple[list, list, bool]]:
+    """(lead-in pairs, fences, numbered) per step; no numbered list means one step."""
+    starts = [i for i, ln in enumerate(lines) if _STEP.match(ln)]
+    if not starts:
+        prose, fences = _blocks(lines, first)
+        pairs = [(m.group(1), m.group(2)) for m in _LEAD_IN.finditer("\n".join(prose)) if m.group(2)]
+        return [(pairs, fences, False)]
+    out = []
+    bounds = [0] + starts + [len(lines)]
+    for a, b in zip(bounds, bounds[1:]):
+        if a == b:
+            continue
+        prose, fences = _blocks(lines[a:b], first + a)
+        before = []
+        for ln in lines[a:b]:
+            if _FENCE_OPEN.match(ln):
+                break
+            before.append(ln)
+        m = _LEAD_IN.search("\n".join(before))
+        pairs = [(m.group(1), m.group(2))] if m else []
+        out.append((pairs, fences, a in starts))
+    return out
+
+
+def _roles(fm) -> set[str] | None:
+    placement = fm.get("placement")
+    if not isinstance(placement, dict):
+        return None
+    roles = set()
+    for tier in placement.values():
+        runs = tier.get("runs") if isinstance(tier, dict) else None
+        roles |= {r for r in runs if isinstance(r, str)} if isinstance(runs, list) else set()
+    return roles
+
+
+def _generation_findings(doc, fm, roles, has_data_path) -> list:
+    gens = fm.get("slot_generations")
+    msgs = []
+    if gens is None:
+        if has_data_path:
+            msgs.append(
+                "front matter needs slot_generations: one entry per placed slot role "
+                f"({', '.join(sorted(roles))}), each '2.0' or '1.x' as data/serving/slot-contracts.yaml lists"
+            )
+    elif not isinstance(gens, dict) or not gens:
+        msgs.append("slot_generations must map each placed slot role to a generation")
+    else:
+        missing, extra = sorted(roles - set(gens)), sorted(set(gens) - roles)
+        if missing or extra:
+            parts = ([f"missing {', '.join(missing)}"] if missing else []) + (
+                [f"not placed: {', '.join(map(str, extra))}"] if extra else []
+            )
+            msgs.append(f"slot_generations keys must equal the placed slot roles; {'; '.join(parts)}")
+        for role, gen in gens.items():
+            cid = f"{role}@{gen}"
+            c = contract(cid)
+            if c is None:
+                msgs.append(f"slot_generations names '{cid}', which has no contract in data/serving/slot-contracts.yaml")
+            elif c.get("status") == "candidate":
+                msgs.append(f"slot_generations names '{cid}', which is only a candidate contract; no page may declare it")
+    return [Finding(doc.path, 1, 1, "error", CODE_GENERATION, m) for m in msgs]
+
+
+def _template_messages(c: dict, body: dict) -> list[str]:
+    t = c.get("template") or {}
+    if t.get("location") != "caller":
+        return []
+    parts, variables, out = t.get("parts") or [], t.get("variables") or [], []
+    if t.get("target") == "messages":
+        messages = body.get("messages")
+        if not isinstance(messages, list) or is_placeholder(messages):
+            return []
+        for part in parts:
+            role = part.get("role")
+            mine = [m for m in messages if isinstance(m, dict) and m.get("role") == role]
+            if not mine:
+                out.append(f"messages need a {role} message in the template format")
+            for m in mine:
+                out += [f"{role} message: {p}" for p in template_problems(m.get("content"), part["lines"], variables)]
+    elif t.get("target") == "prompt" and parts:
+        prompt = body.get("prompt")
+        if prompt is not None:
+            out += [f"prompt: {p}" for p in template_problems(prompt, parts[0]["lines"], variables)]
+    return out
+
+
+# A request with no contract: its responses are skipped, so one fault gives one finding.
+_UNMATCHED = object()
+
+
+def _fence_findings(doc, steps, gens) -> list:
+    out = []
+
+    def report(line, cid, problems):
+        out.extend(Finding(doc.path, line, 1, "error", CODE_FENCE, f"{cid}: {p}" if cid else p) for p in problems)
+
+    recent: dict[str, tuple[dict, dict]] = {}  # otel_slot -> (contract, request), page order
+    for pairs, fences, numbered in steps:
+        active = None
+        for line, body in fences:
+            kind = _kind(body)
+            if kind in ("tool_result", "tool_call"):
+                continue
+            if kind == "request":
+                c0 = in_use_by_alias().get(body.get("model"))
+                if c0 is None:
+                    names = ", ".join(sorted(in_use_by_alias()))
+                    report(line, None, [f"model '{body.get('model')}' names no slot contract; use one of {names}"])
+                    active = _UNMATCHED
+                    continue
+                role = c0["slot"]
+                if role not in gens:
+                    report(line, None, [f"model '{body.get('model')}' runs slot role {role}, which the page does not place"])
+                    active = _UNMATCHED
+                    continue
+                c = contract(f"{role}@{gens[role]}")
+                slot = otel_slot(role)
+                problems = []
+                if numbered:
+                    for lead_slot, path in pairs:
+                        if lead_slot != slot:
+                            problems.append(f"the step lead-in names `{lead_slot}`, but model '{body.get('model')}' is the `{slot}` slot")
+                        elif path and path != c["path"]:
+                            problems.append(f"the step lead-in says POST {path}; the contract path is POST {c['path']}")
+                else:
+                    paths = [p for s, p in pairs if s == slot]
+                    if paths and c["path"] not in paths:
+                        problems.append(f"the `{slot}` lead-in says POST {paths[0]}; the contract path is POST {c['path']}")
+                problems += field_problems(body, c["request"], c["model_alias"])
+                problems += _template_messages(c, body)
+                report(line, c["id"], problems)
+                active = (c, body)
+                recent[slot] = active
+                continue
+            if active is _UNMATCHED:
+                continue  # the request's finding covers its response
+            pair = active
+            if pair is None and numbered and pairs:
+                pair = recent.get(pairs[0][0])
+            if pair is None:
+                report(line, None, ["this response follows no request of its slot in the step or earlier on the page"])
+                continue
+            c, request = pair
+            report(line, c["id"], field_problems(body, c["response"]) + readout_problems(c, request, body))
+    return out
+
+
+def check(doc, ctx) -> list:
+    if structure_type(doc, ctx) != "use-case" or "schema_invalid" in doc.flags:
+        return []
+    fm = doc.front_matter
+    roles = _roles(fm)
+    if roles is None:
+        return []  # FM002 reports the missing placement map
+    sec = next((s for s in doc.sections if s.level == 2 and s.title == SECTION), None)
+    found = _generation_findings(doc, fm, roles, sec is not None)
+    if found or sec is None:
+        return found
+    subs = _subsections(sec)
+    idx = next((n for n, (t, _, _) in enumerate(subs) if t == MODEL_CALL), None)
+    if idx is None:
+        return []  # DA001 reports the missing subheading
+    lines = sec.body_text.splitlines()
+    start = subs[idx][1] - sec.body_line + 1
+    end = subs[idx + 1][1] - sec.body_line if idx + 1 < len(subs) else len(lines)
+    steps = _steps(lines[start:end], sec.body_line + start)
+    return _fence_findings(doc, steps, fm["slot_generations"])

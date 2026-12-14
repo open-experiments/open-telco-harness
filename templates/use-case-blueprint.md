@@ -35,6 +35,7 @@ card:  # required; the summary card on the explorer home page, in plain words
   audience: "<Who it serves, in 12 words or fewer>"
   measures: ["<First measure, 6 words or fewer>"]  # one to three measures
   risk: "<The main risk, in 15 words or fewer>"
+slot_generations: {llm-small: "1.x", safety: "1.x"}  # one entry per placed slot role: 2.0 or 1.x; bplint DA007
 placement:  # required; one key per tier (far-edge | regional | core); runs lists roles: llm-small | llm-large | embedding | reranker | safety | decision | classification
   regional: {runs: ["llm-small", "safety"], note: ""}  # put every otel_slots entry on a tier; note: 15 words or fewer, required when runs is empty to say why
 ---

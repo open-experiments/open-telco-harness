@@ -35,6 +35,7 @@ card:  # required; the summary card on the explorer home page, in plain words
   audience: "<Who it serves, in 12 words or fewer>"
   measures: ["<First measure, 6 words or fewer>"]  # one to three measures
   risk: "<The main risk, in 15 words or fewer>"
+slot_generations: {llm-small: "1.x", safety: "1.x"}  # one entry per placed slot role: 2.0 or 1.x; bplint DA007
 placement:  # required; list all three tiers; runs lists roles: llm-small | llm-large | embedding | reranker | safety | decision | classification
   far-edge: {runs: [], note: "<Why this tier runs nothing, in 15 words or fewer>"}
   regional: {runs: ["llm-small", "safety"], note: "<What runs here, in 15 words or fewer>"}
