@@ -615,6 +615,25 @@ def test_bite_non_string_model(tmp_path):
         assert "string" in findings[0].message, findings
 
 
+def test_bite_fence_not_tagged_json(tmp_path):
+    lead = "    1. **Step 1.** `decision`: `POST /v1/chat/completions`.\n\n"
+    body = json.dumps(decision_request(temperature=0.7))
+    for tag in ("", "JSON", "jsonc", "js"):
+        call = lead.lstrip() + f"    ```{tag}\n    {body}\n    ```\n"
+        findings = run(tmp_path, uc_page(call, ["decision"]))
+        assert [f.code for f in findings] == ["DA006"], (tag, findings)
+        assert "```json" in findings[0].message, findings
+
+
+def test_bite_unparseable_fence(tmp_path):
+    call = "1. **Step 1.** `decision`: `POST /v1/chat/completions`.\n\n    ```json\n    {\"model\": \"otel-decision\",}\n    ```\n"
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "parse" in findings[0].message and "line 1" in findings[0].message, findings
+    text = uc_page(call, ["decision"])
+    assert "```json" in text.splitlines()[findings[0].line - 1]
+
+
 def test_bite_unplaced_role(tmp_path):
     call = step(1, "`llm`: `POST /v1/chat/completions`.", LLM_REQUEST, chat_response())
     findings = run(tmp_path, uc_page(call, ["llm-small"]))

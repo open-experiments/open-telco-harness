@@ -11,7 +11,8 @@ DA006: a JSON example in Model call does not match its contract. A request
        fence: required (null, "", [] and {} count as missing), forbidden,
        fixed (0 and false differ; a `<...>` placeholder never stands in for a
        fixed value), and unknown fields. Each chat message needs a known role
-       and content or tool calls. Prompt templates are checked line by line: fixed lines exactly,
+       and content or tool calls. Every fence in Model call must be tagged
+       json and parse. Prompt templates are checked line by line: fixed lines exactly,
        page text by shape only. Every other fence except tool results and
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
@@ -498,8 +499,15 @@ def _kind(body) -> str:
     return "response"
 
 
+class _FenceError:
+    """A Model call fence that is not tagged json or does not parse; reported as DA006."""
+
+    def __init__(self, message: str):
+        self.message = message
+
+
 def _blocks(lines: list[str], first: int):
-    """(prose lines, [(file line, parsed body)]) for one step; unparseable fences are skipped."""
+    """(prose lines, [(file line, parsed body or _FenceError)]) for one step."""
     prose, fences, i = [], [], 0
     while i < len(lines):
         m = _FENCE_OPEN.match(lines[i])
@@ -514,11 +522,15 @@ def _blocks(lines: list[str], first: int):
             content.append(lines[i])
             i += 1
         i += 1
-        if lang == "json":
-            try:
-                fences.append((first + start, json.loads("\n".join(content))))
-            except ValueError:
-                pass  # the JSON-parse page test reports it
+        if lang != "json":
+            found = f"```{lang}" if lang else "an untagged fence"
+            fences.append((first + start, _FenceError(f"Model call examples must be ```json fences; found {found}")))
+            continue
+        try:
+            fences.append((first + start, json.loads("\n".join(content))))
+        except json.JSONDecodeError as e:
+            where = f"line {e.lineno} column {e.colno} of the fence"
+            fences.append((first + start, _FenceError(f"the JSON does not parse ({e.msg}, {where})")))
     return prose, fences
 
 
@@ -622,6 +634,9 @@ def _fence_findings(doc, steps, gens) -> list:
     for pairs, fences, numbered in steps:
         active = None
         for line, body in fences:
+            if isinstance(body, _FenceError):
+                report(line, None, [body.message])
+                continue
             kind = _kind(body)
             if kind in ("tool_result", "tool_call"):
                 continue
