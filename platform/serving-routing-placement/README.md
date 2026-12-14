@@ -15,7 +15,7 @@ top_decisions:
   - "Keep the front door, routing rules, and replica scheduling separate"
   - "Pick a serving option for each tier"
 agent_school: [104, 203]
-clarity_reviewed: "2026-12-06"
+clarity_reviewed: "2026-12-14"
 ---
 
 <!-- Writing rules: framework/style-guide.md. Name each component by its role and the Red Hat product used. Write no product support status. -->
@@ -199,6 +199,58 @@ These failures are silent: the endpoint answers, but the output or the build is 
 <!-- generated:flags-per-slot end -->
 
 Load adapters only at start, pinned by digest. Never enable runtime adapter loading: block `VLLM_ALLOW_RUNTIME_LORA_UPDATING` by policy, as the [LoRA backdoor article](https://developers.redhat.com/articles/2026/09/02/lora-backdoor-threat-how-openshift-ai-mitigates-risk) recommends.
+
+### Slot contracts
+
+Every recipe's Model call follows these request and response contracts, which come from the model cards. No one has run them against a live server yet, so run your own acceptance tests on your server before you rely on them.
+
+<!-- generated:slot-contracts start -->
+
+| Contract | Endpoint | Fixed parameters | The page supplies | Response fields | How the caller reads it |
+|---|---|---|---|---|---|
+| LLM 2.0 | `POST /v1/chat/completions`, model `otel-llm` | None | `messages` | `choices[].message`, `choices[].index`, `choices[].finish_reason` | Read the reply message |
+| Small LLM 1.x | `POST /v1/chat/completions`, model `otel-llm-small` | None | `messages` | `choices[].message`, `choices[].index`, `choices[].finish_reason` | Read the reply message |
+| Decision 2.0 | `POST /v1/chat/completions`, model `otel-decision` | `temperature = 0`, `max_tokens = 1`, `logprobs = true`, `top_logprobs = 64`, `chat_template_kwargs.enable_thinking = false` | `messages` | `choices[].message.content`, `choices[].logprobs.content[].token`, `choices[].logprobs.content[].logprob`, `choices[].logprobs.content[].top_logprobs[].token`, `choices[].logprobs.content[].top_logprobs[].logprob` | Turn the option-letter scores in `top_logprobs` into label probabilities |
+| Safety 1.x | `POST /v1/completions`, model `otel-safety` | `temperature = 0` | `prompt`, `max_tokens` | `choices[].text` | Abstain if the text starts with one of the phrases below |
+| Classification 1.x | `POST /classify`, model `otel-classification` | None | `input` | `data[].index`, `data[].label`, `data[].probs`, `data[].num_classes` | Read the label and its probability in `probs` |
+| Embedding 1.x | `POST /v1/embeddings`, model `otel-embedding` | `encoding_format = "float"` | `input` | `data[].index`, `data[].embedding` | Use the vector as returned |
+| Reranker 1.x | `POST /rerank`, model `otel-reranker` | None | `query`, `documents`, `top_n` | `results[].index`, `results[].relevance_score` | Sort the documents by `relevance_score` |
+
+The caller sends this Decision 2.0 system message:
+
+```text
+You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain.
+```
+
+The caller sends this Decision 2.0 user message. Fill in each value in angle brackets:
+
+```text
+State:
+<state>
+Question: <question>
+Options:
+<options>
+Answer with the letter only.
+```
+
+The caller sends this Safety 1.x prompt. Fill in each value in angle brackets:
+
+```text
+You are a precise telecom assistant in a RAG pipeline.
+Use only the retrieved context to answer.
+
+User Question
+<question>
+
+Retrieved Contexts
+<contexts>
+
+Answer:
+```
+
+The Safety slot abstains when its answer starts with one of these phrases, as the [evidence check](../safety-autonomy-gating/README.md#safety-evidence-check) sets out: "I do not have enough information based on the provided context to answer your question."; "Answer not found in the retrieved context."; "I was unable to find information to answer your question, you can try rephrasing and asking again."; "Not found in context" (the model was trained on all of them).
+
+<!-- generated:slot-contracts end -->
 
 ### Setup profiles
 

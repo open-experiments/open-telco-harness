@@ -42,6 +42,7 @@ SCHEMA_DIR = ROOT / "schemas"
 SCHEMAS = {
     "pools.yaml": "serving-pools.schema.json",
     "mcp-servers.yaml": "integration-mcp-servers.schema.json",
+    "slot-contracts.yaml": "slot-contracts.schema.json",
 }
 POOL_COLUMNS = ("Pool", "Tier", "Slot and build", "Weights", "Use cases")
 ROLE_WORDS = {
@@ -75,6 +76,24 @@ OPTION_COLUMNS = (
     "Source",
 )
 OPTION_FIT_COLUMNS = ("Option", "Use case", "Where it helps")
+CONTRACT_COLUMNS = (
+    "Contract",
+    "Endpoint",
+    "Fixed parameters",
+    "The page supplies",
+    "Response fields",
+    "How the caller reads it",
+)
+# One short phrase per readout kind of an in-use contract.
+READOUT_WORDS = {
+    "chat-message": "Read the reply message",
+    "logprob-letters": "Turn the option-letter scores in `top_logprobs` into label probabilities",
+    "abstain-phrase": "Abstain if the text starts with one of the phrases below",
+    "classify-probs": "Read the label and its probability in `probs`",
+    "vector": "Use the vector as returned",
+    "rerank-order": "Sort the documents by `relevance_score`",
+}
+SAFETY_EVIDENCE_CHECK = "../safety-autonomy-gating/README.md#safety-evidence-check"
 
 
 def _load(data_dir: Path, name: str):
@@ -380,11 +399,73 @@ def option_fit_table(data_dir: Path = DATA_DIR) -> str:
     return _table(OPTION_FIT_COLUMNS, rows)
 
 
+def _contract_name(c: dict) -> str:
+    return f"{ROLE_WORDS[c['slot']]} {c['generation']}"
+
+
+def _codes(paths: list[str]) -> str:
+    return ", ".join(_code(p) for p in paths) or "None"
+
+
+def _template_lead_in(c: dict, part: dict) -> str:
+    what = {"system": "system message", "user": "user message"}.get(part["role"], "prompt")
+    if c["template"]["variables"] and any("{" in line for line in part["lines"]):
+        return f"The caller sends this {_contract_name(c)} {what}. Fill in each value in angle brackets:"
+    return f"The caller sends this {_contract_name(c)} {what}:"
+
+
+def slot_contracts_block(data_dir: Path = DATA_DIR) -> str:
+    """The "Slot contracts" block: in-use contracts only, in spec order.
+
+    One table row per contract, a text fence per caller template part, and one
+    line naming the Safety abstain phrases. Candidate contracts are never shown.
+    """
+    contracts = [c for c in _load(data_dir, "slot-contracts.yaml")["contracts"] if c["status"] == "in-use"]
+    rows = []
+    for c in contracts:
+        kind = c["readout"]["kind"]
+        if kind not in READOUT_WORDS:
+            raise SystemExit(f"render_serving: contract {c['id']!r} has no readout phrase for {kind!r}")
+        fixed = [r for r in c["request"] if r["rule"] == "fixed"]
+        rows.append(
+            [
+                _contract_name(c),
+                f"{_code(c['method'] + ' ' + c['path'])}, model {_code(c['model_alias'])}",
+                ", ".join(_code(f"{r['path']} = {json.dumps(r['value'])}") for r in fixed) or "None",
+                _codes([r["path"] for r in c["request"] if r["rule"] == "required"]),
+                _codes([r["path"] for r in c["response"] if r["rule"] == "required"]),
+                READOUT_WORDS[kind],
+            ]
+        )
+    parts = [_table(CONTRACT_COLUMNS, rows)]
+    for c in contracts:
+        if c["template"]["location"] != "caller":
+            continue
+        names = [v["name"] for v in c["template"]["variables"]]
+        for part in c["template"]["parts"]:
+            lines = []
+            for line in part["lines"]:
+                for name in names:
+                    line = line.replace("{" + name + "}", f"<{name}>")
+                lines.append(line)
+            parts.append(_template_lead_in(c, part))
+            parts.append("```text\n" + "\n".join(lines) + "\n```")
+    abstain = [p for c in contracts if c["readout"]["kind"] == "abstain-phrase" for p in c["readout"]["abstain_phrases"]]
+    if abstain:
+        quoted = "; ".join(f'"{p}"' for p in abstain)
+        parts.append(
+            "The Safety slot abstains when its answer starts with one of these phrases, as the "
+            f"[evidence check]({SAFETY_EVIDENCE_CHECK}) sets out: {quoted} (the model was trained on all of them)."
+        )
+    return "\n\n".join(parts)
+
+
 def blocks(data_dir: Path = DATA_DIR, page_text: str = "") -> dict[str, str]:
     """Marker name -> rendered text. A blank line separates each block from its markers."""
     return {
         "sizing": f"\n{sizing_table(data_dir)}\n\n",
         "flags-per-slot": f"\n{flags_fence(data_dir)}\n\n",
+        "slot-contracts": f"\n{slot_contracts_block(data_dir)}\n\n",
         "setups": f"\n{setups_table(data_dir)}\n\n",
         "setup-flags": f"\n{setup_flags_table(data_dir)}\n\n",
         "advanced-options": f"\n{options_table(page_text, data_dir)}\n\n",
