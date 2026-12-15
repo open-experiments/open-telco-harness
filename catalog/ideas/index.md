@@ -8,7 +8,7 @@ clarity_reviewed: "2026-12-06"
 
 These are exploration ideas for operators to try, test, and contribute back. They aren't recipes. Each page closes with a Contribute section that says why it's an idea and what would promote it to the front page.
 
-Each idea keeps its full page. The earlier catalog, with every entry as it stood before this change, is kept at the [catalog-30-2026-11 tag](https://github.com/ravisharma5/otel-telco-blueprints/tree/catalog-30-2026-11).
+Each idea keeps its full page. The earlier catalog, with every entry as it stood before this change, is kept at the [catalog-30-2026-11 tag](https://github.com/open-experiments/open-telco-harness/tree/catalog-30-2026-11).
 
 ## Ideas
 

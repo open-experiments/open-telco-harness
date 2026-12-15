@@ -39,7 +39,7 @@ The architecture also maps onto the 13-component agent blueprint table as number
 
 - **Models:** recipes pin OTel 2.0 checkpoints by revision. [PB-01](../platform/intake-model-selection/README.md) defines the intake path to swap in OTel 2.5 and later releases.
 - **Language:** recipes cover English only.
-- **Evidence:** designs and sourced recipes, plus one [offline replay of the closed-loop gate](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling) that uses no model. No OTel model has been evaluated live in these loops yet.
+- **Evidence:** designs and sourced recipes, plus one [offline replay of the closed-loop gate](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) that uses no model. No OTel model has been evaluated live in these loops yet.
 - **Products and builds:** the Red Hat products each page names fill roles, and you can replace any of them. You build the evidence writer and evidence store, the capability register, stateful mocks, your label taxonomies, and your golden sets ([PB-11](../platform/bring-your-own-data/README.md)).
 - **Sizing:** start from the [shared model pools](../platform/serving-routing-placement/README.md#shared-model-pools) and [sizing by hardware class](../platform/serving-routing-placement/README.md#sizing-by-hardware-class) tables in PB-04.
 
@@ -183,7 +183,7 @@ Pick a goal, open a use case, and choose your hardware setup to see which models
 
 - **Reference implementations:** deployable, evaluated builds of the four flagship recipes, once a cluster is available.
 - **Your data and policies:** start with [Bring your own data and policies](../platform/bring-your-own-data/README.md). It lists what to bring for each network domain, who owns it, and which gate checks it.
-- **Contribute:** propose a use case or a fix in the [repository](https://github.com/ravisharma5/otel-telco-blueprints).
+- **Contribute:** propose a use case or a fix in the [repository](https://github.com/open-experiments/open-telco-harness).
 - **Supported products:** the blueprints make no support claims. Engage Red Hat for supported products.
 
 <!-- vale Google.Colons = NO -->

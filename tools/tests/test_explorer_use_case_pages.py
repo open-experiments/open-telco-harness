@@ -861,14 +861,14 @@ def test_toggle_hidden_and_section_nav_current(explorer_dist, data, copy):
     assert [(a.attrs.get("data-tab"), a.attrs["aria-current"]) for a in others] == [("use-cases", "page")]
 
 
-TRY_IT_URL = "https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling"
+TRY_IT_URL = "https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling"
 
 
 @pytest.mark.site_output
 def test_try_it_link_only_on_closed_loop(explorer_dist, data, copy):
     for uc in data["use_cases"]:
         tree = _page(explorer_dist, uc)
-        impl = tree.root.find_all(lambda n: n.tag == "a" and "otel-telco-blueprints-impl" in n.attrs.get("href", ""))
+        impl = tree.root.find_all(lambda n: n.tag == "a" and "open-telco-harness-impl" in n.attrs.get("href", ""))
         actions = tree.root.find_all(lambda n: n.tag in ("a", "button"))
         assert not [n for n in actions if n.text().lower().startswith("deploy")], uc["slug"]
         if uc["id"] != "UC-AGOPS-01":

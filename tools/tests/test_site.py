@@ -219,8 +219,8 @@ def test_contributor_page_source():
     assert "\n# Write a blueprint\n" in text
     assert "Templates" not in text
     for link in (
-        "https://github.com/ravisharma5/otel-telco-blueprints/issues/new",
-        "https://github.com/ravisharma5/otel-telco-blueprints/pulls",
+        "https://github.com/open-experiments/open-telco-harness/issues/new",
+        "https://github.com/open-experiments/open-telco-harness/pulls",
         "framework/style-guide.md",
         "framework/review-checklist.md",
     ):

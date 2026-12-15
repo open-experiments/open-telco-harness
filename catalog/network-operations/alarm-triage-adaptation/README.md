@@ -357,7 +357,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Caller identity | Whether the fault manager can present a client certificate or sign callbacks, since the `/hub` subscription has no credential field | [TMF642 v5.0.1 specification](https://github.com/tmforum-apis/TMF642_AlarmManagement/blob/master/TMF642_Alarm_v5.0.1.oas.yaml) |
 | `write_low` restart list | The restarts you class `write_low`, per element type from vendor documents, with no default list. An NG interface reset re-initialises UE-related contexts, so it is not a local fix | [3GPP TS 38.413 (NGAP)](https://www.etsi.org/deliver/etsi_ts/138400_138499/138413/19.04.00_60/ts_138413v190400p.pdf) |
 | Evidence writer | A response-path writer for the MCP gateway, such as an external processor or a recording proxy per server, tested with a forced write failure; the gateway itself only authorizes | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
-| In-region data | The data protection officer's decision on whether alarm data must stay in the region. If it must, the evidence store and the gate run regionally | [Placement](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/architecture/placement.md) |
+| In-region data | The data protection officer's decision on whether alarm data must stay in the region. If it must, the evidence store and the gate run regionally | [Placement](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/placement.md) |
 | Adapter storage | Whether the inference service loads adapters from object storage instead of a PVC, from a lab load | [KServe issue 6094](https://github.com/kserve/kserve/issues/6094) |
 | Serving parity | Tests that compare the retrained head on `/classify`, `/rerank`, and Safety output with Transformers output on held-out incidents, and the adapter's gain on the FP8 build | [vLLM classification models](https://docs.vllm.ai/en/latest/models/pooling_models/classify/) |
 
@@ -426,7 +426,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 22 | A workflow approval node can expire; an expired request is denied and moves to the failure path | Red Hat guidance | [Using automation execution](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html-single/using_automation_execution/index) |
 | 23 | The MCP router sets the tool-name header, and an authorization policy allows or denies each tool, with a 403 on deny | project documentation | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
 | 24 | RFC 8785 defines one canonical byte form for a JSON value, so a hash of it is stable | project documentation | [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) |
-| 25 | Rules decide `notify` and `write_high` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
+| 25 | Rules decide `notify` and `write_high` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
 
 ## Deploy and verify
 

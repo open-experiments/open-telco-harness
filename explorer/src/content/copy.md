@@ -5,7 +5,7 @@ site:
   name: Open Telco (OTel) Production Harness
   home_title: "Open Telco (OTel) Production Harness: run telecom AI use cases"
   skip_link: Skip to content
-  repo_url: https://github.com/ravisharma5/otel-telco-blueprints
+  repo_url: https://github.com/open-experiments/open-telco-harness
 nav:
   label: Main
   items:

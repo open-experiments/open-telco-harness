@@ -44,7 +44,7 @@ extra:
   homepage: ./
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/ravisharma5/otel-telco-blueprints
+      link: https://github.com/open-experiments/open-telco-harness
       name: GitHub
 plugins:
   - search

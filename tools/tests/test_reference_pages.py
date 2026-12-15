@@ -550,7 +550,7 @@ def test_overview_flows():
 GATE = REPO_ROOT / "architecture/decision-gate.md"
 GATE_SCHEMA_PATH = REPO_ROOT / "schemas/decision-gate.schema.json"
 GATE_SCHEMA_URL = (
-    "https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json"
+    "https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json"
 )
 GATE_LABELS = ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
 NUMERIC_DEFAULT = re.compile(r"\b0?\.\d+\b|\d+\s*%")

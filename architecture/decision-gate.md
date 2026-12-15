@@ -168,11 +168,11 @@ The gate decision from AAP:
 }
 ```
 
-Both messages follow the [decision gate schema](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json). Consumers check that the label probabilities sum to 1.
+Both messages follow the [decision gate schema](https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json). Consumers check that the label probabilities sum to 1.
 
 ### Reference implementation
 
-The [closed-loop incident handling folder](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling) of the public reference implementation runs this gate pattern end to end. Its [dated offline results report](https://github.com/ravisharma5/otel-telco-blueprints-impl/blob/main/closed-loop-incident-handling/results/2026-12-08/report.md) is an offline replay with recorded labels and no model. It tests the gate logic, the tool gateway, and the action jobs, not the quality of the Decision model.
+The [closed-loop incident handling folder](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) of the public reference implementation runs this gate pattern end to end. Its [dated offline results report](https://github.com/open-experiments/open-telco-harness-impl/blob/main/closed-loop-incident-handling/results/2026-12-08/report.md) is an offline replay with recorded labels and no model. It tests the gate logic, the tool gateway, and the action jobs, not the quality of the Decision model.
 
 ## Trade-offs and limits
 

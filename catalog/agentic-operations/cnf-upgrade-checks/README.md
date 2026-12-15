@@ -119,7 +119,7 @@ Only low-risk change classes can earn ACT, and that stage targets Level 3. Major
 | `submit_action_request` to run a patch, certificate rotation, or configuration change | `write_low` | The agent; its only write path |
 | `submit_action_request` to run a minor or major upgrade | `write_high`, always REVIEW | The agent; its only write path |
 
-Risk classes follow the [decision gate schema](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json). The gate reads each class from a capability register, never from the agent.
+Risk classes follow the [decision gate schema](https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json). The gate reads each class from a capability register, never from the agent.
 
 ### Gate policy per change class
 
@@ -498,7 +498,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 10 | OpenShift GitOps compares the specified state of configurations in Git with their live state on the cluster, and reports configurations that deviate | Red Hat guidance | [About Red Hat OpenShift GitOps](https://docs.redhat.com/en/documentation/red_hat_openshift_gitops/1.19/html/understanding_openshift_gitops/about-redhat-openshift-gitops) |
 | 11 | YANG models configuration data, state data, remote procedure calls, and notifications for network management protocols | project documentation | [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950) |
 | 12 | The Red Hat Best Practices Test Suite for Kubernetes runs test cases that check whether CNFs follow best practices for deployment on Red Hat OpenShift | project documentation | [Red Hat Best Practices Test Suite for Kubernetes](https://github.com/redhat-best-practices-for-k8s/certsuite) |
-| 13 | The closed-loop offline replay runs the gate pattern on recorded incidents with recorded Decision labels and no model, including approval, run, verify, rollback, and audit jobs | project documentation | [Closed-loop incident handling folder](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling) |
+| 13 | The closed-loop offline replay runs the gate pattern on recorded incidents with recorded Decision labels and no model, including approval, run, verify, rollback, and audit jobs | project documentation | [Closed-loop incident handling folder](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) |
 | 14 | Sync windows block or allow syncs, deny windows override allow windows, and a window can allow an override for manual syncs | project documentation | [Argo CD sync windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/) |
 | 15 | Argo CD cannot roll back an app with automated sync enabled, and does not retry a failed sync of the same commit unless a retry policy is set | project documentation | [Argo CD automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) |
 | 16 | TALM approves install plans for subscription policies through a `ClusterGroupUpgrade`, may upgrade through intermediate versions, and combines its cluster list and selectors into one list | project documentation | [TALM for cluster updates](https://docs.okd.io/4.21/edge_computing/cnf-talm-for-cluster-upgrades.html) |
@@ -527,7 +527,7 @@ Apply these settings in order.
 | Raise the ceiling to ACT only after offline replay meets the false-ACT budget | [False-ACT method](../../../platform/evaluation-acceptance/README.md#false-act-method) |
 
 - Agent-school: 301 adds an approval gate to a closed loop, and 401 governs skills and capability manifests, in the [agent-school roadmap](https://github.com/open-experiments/agent-school/blob/main/docs/RoadMap.md)
-- Reference implementation: the gate pattern this recipe reuses runs end to end in the [closed-loop offline quickstart](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling), which replays incidents, not upgrades
+- Reference implementation: the gate pattern this recipe reuses runs end to end in the [closed-loop offline quickstart](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling), which replays incidents, not upgrades
 - Related: the [MOP validation](../../network-operations/mop-validation/README.md) recipe reviews automation changes, and the [Software onboarding and CVE review](../../security/software-onboarding-cve-review/README.md) entry drafts the permit first
 
 ## Limitations
