@@ -10,9 +10,9 @@ clarity_reviewed: "2026-12-15"
 
 | Item | Answer |
 |---|---|
-| What | Blueprints for running the OTel model family in production for telecom use cases, on Red Hat products |
+| What | A harness for running the OTel model family in production for telecom use cases: use-case recipes and platform blueprints, on Red Hat products |
 | Who | GSMA members and telecom operators |
-| Sources | Every blueprint links the source for each key claim: model card, research, Red Hat guidance, industry use case, or project documentation |
+| Sources | Every page links the source for each key claim: model card, research, Red Hat guidance, industry use case, or project documentation |
 | Open source | Red Hat products show how the solution works. Any component can be replaced (no product support claims) |
 | Website | [Docs site on GitHub Pages](https://open-experiments.github.io/open-telco-harness/) |
 | Start here | [Definitions](framework/definitions.md), then the [glossary](framework/glossary.md) |

@@ -70,12 +70,12 @@ footer:
     otel: OTel here means the OTel model family, not OpenTelemetry.
 home:
   hero:
-    eyebrow: Open-source telecom AI blueprints
+    eyebrow: Open-source telecom AI harness
     headline: Run telecom AI use cases in production, with the models, platform, and controls each one needs.
     notes:
       lede: Pick a use case, see what it takes on your hardware, and follow a sourced recipe.
       otel: OTel is a family of open models tuned for telecom, not OpenTelemetry.
-      naming: Formerly OTel Telco Production Blueprints. Operators write the blueprints, and this project is the harness they build them with.
+      naming: Formerly OTel Telco Production Blueprints. Operators write blueprints from their own findings, and this project is the harness they build them with.
     buttons:
       otel_link: See the models
     otel_path: platform/intake-model-selection/
@@ -191,7 +191,7 @@ home:
     headings:
       title: Open source, every claim sourced
     notes:
-      body: These blueprints are open source. They're built with Red Hat products as one way to run each use case, and every claim links its source.
+      body: These recipes are open source. They're built with Red Hat products as one way to run each use case, and every claim links its source.
       replaceable: Any component can be replaced.
 # Use-case page. Setup labels come from data/serving/setups.yaml through the JSON;
 # count words reuse home.gallery.counts (the What it takes row) and tier labels reuse

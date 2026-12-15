@@ -12,16 +12,16 @@ Facts checked as of 2026-12-14.
 
 <!-- generated:facts-stamp end -->
 
-Formerly OTel Telco Production Blueprints. Operators write blueprints, and this project is the harness they build them with.
+Formerly OTel Telco Production Blueprints. Operators write blueprints from their own findings, and this project is the harness they build them with.
 
 Download the proposal as a PDF: <a href="open-telco-harness-proposal.pdf">open-telco-harness-proposal.pdf</a>
 
 ## At a glance
 
-- **What it is:** blueprints for running the OTel model family in production for telecom use cases. OTel is the family of open telecom models (LLM, embedding, reranker, safety, decision, classification) from GSMA's Open Telco AI programme. Here, OTel never means OpenTelemetry, which these pages write in full ([naming rule](../framework/glossary.md#the-naming-rule)).
+- **What it is:** a harness for running the OTel model family in production for telecom use cases. OTel is the family of open telecom models (LLM, embedding, reranker, safety, decision, classification) from GSMA's Open Telco AI programme. Here, OTel never means OpenTelemetry, which these pages write in full ([naming rule](../framework/glossary.md#the-naming-rule)).
 - **Who it's for:** GSMA members and telecom operators.
 - **What's in it:** ten readiness questions, a reference architecture, eleven platform blueprints, and a catalog of use-case recipes.
-- **Open source:** the blueprints use Red Hat products to show how the solution works, and you can replace any component.
+- **Open source:** the pages use Red Hat products to show how the solution works, and you can replace any component.
 
 ## The problem
 
@@ -31,7 +31,7 @@ A benchmark score shows what a model can do on a task. It doesn't show what it t
 ## Where this fits
 
 GSMA's Open Telco AI programme provides open models, data, compute, and benchmarks that show what models can do on telecom tasks ([press release](https://www.gsma.com/newsroom/press-release/gsma-launches-open-telco-ai-to-accelerate-development-of-telco%E2%80%91grade-ai/)).
-These blueprints cover what it takes to run those models in production: the platform, the integrations, the safety gates, the evidence, and the operating model.
+This harness covers what it takes to run those models in production: the platform, the integrations, the safety gates, the evidence, and the operating model.
 GSMA publishes the programme's datasets and leaderboard on [Hugging Face](https://huggingface.co/GSMA).
 The architecture also maps onto the 13-component agent blueprint table as numbered by [agent-school](https://github.com/open-experiments/agent-school), an open project of hands-on agent courses.
 
@@ -184,7 +184,7 @@ Pick a goal, open a use case, and choose your hardware setup to see which models
 - **Reference implementations:** deployable, evaluated builds of the four flagship recipes, once a cluster is available.
 - **Your data and policies:** start with [Bring your own data and policies](../platform/bring-your-own-data/README.md). It lists what to bring for each network domain, who owns it, and which gate checks it.
 - **Contribute:** propose a use case or a fix in the [repository](https://github.com/open-experiments/open-telco-harness).
-- **Supported products:** the blueprints make no support claims. Engage Red Hat for supported products.
+- **Supported products:** the pages make no support claims. Engage Red Hat for supported products.
 
 <!-- vale Google.Colons = NO -->
 ## Appendix: Sources and evidence summary
