@@ -944,6 +944,23 @@ def test_crosswalk_no_extension_ids_in_prose():
     assert re.findall(r"\bE[1-7]\b", "\n".join(prose)) == []
 
 
+def test_crosswalk_explains_the_harness_name():
+    text = " ".join(FENCE.sub("", body(CROSSWALK)).split())
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    narrow = [
+        s
+        for s in sentences
+        if '"Harness" row' in s
+        and all(w in s.lower() for w in ("agent loop", "memory", "context", "tool use"))
+        and "whole production stack" in s.lower()
+    ]
+    assert narrow, "no sentence contrasts the article's Harness row with the project name"
+    lower = text.lower()
+    assert "platform blueprint" in lower and "use-case blueprint" in lower
+    assert "formerly otel telco production blueprints" in lower
+    assert "[^" not in body(CROSSWALK)
+
+
 # ---------- final status after the clarity pass ----------
 
 ISO_QUOTED = re.compile(r'^clarity_reviewed: "\d{4}-\d{2}-\d{2}"$', re.M)

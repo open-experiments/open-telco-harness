@@ -590,3 +590,12 @@ def test_proposal_lists_18_entries_and_11_ideas():
     assert _block("ideas").strip() == (
         "11 more use cases are open for contribution as [exploration ideas](../catalog/ideas/index.md)."
     )
+
+
+def test_proposal_naming_note():
+    text = _proposal_text()
+    outside = GENERATED.sub("", text)
+    lines = [ln for ln in text.splitlines() if "formerly otel telco production blueprints" in ln.lower()]
+    assert len(lines) == 1, lines
+    assert lines[0] in outside
+    assert "http" not in lines[0]

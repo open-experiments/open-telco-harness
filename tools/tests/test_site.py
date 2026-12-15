@@ -236,6 +236,16 @@ def test_readme_links_contributor_page():
     assert "[Write a blueprint](https://ravisharma5.github.io/otel-telco-blueprints/templates/)" in text
 
 
+FORMER_NAME = "formerly otel telco production blueprints"
+
+
+def test_readme_naming_note():
+    text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if FORMER_NAME in ln.lower()]
+    assert len(lines) == 1, lines
+    assert re.search(r"\]\(architecture/crosswalk\.md(#[\w-]+)?\)", lines[0]), lines[0]
+
+
 def test_templates_page_renders(site_copy):
     code, out = _build(site_copy)
     assert code == 0, out

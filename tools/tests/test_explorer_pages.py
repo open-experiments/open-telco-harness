@@ -400,6 +400,12 @@ def test_home_title_and_lang(explorer_dist):
 
 
 @pytest.mark.site_output
+def test_home_naming_note(explorer_dist):
+    text = " ".join((explorer_dist / "index.html").read_text(encoding="utf-8").split())
+    assert "Formerly OTel Telco Production Blueprints." in text
+
+
+@pytest.mark.site_output
 def test_home_bands_in_order(explorer_dist):
     tree = _home(explorer_dist)
     h1 = tree.root.find_all(lambda n: n.tag == "h1")
