@@ -27,7 +27,7 @@
   size: A4;
   margin: 20mm 18mm 22mm 18mm;
   @bottom-left {
-    content: "Open Telco (OTel) Production Blueprints: proposal";
+    content: "Open Telco (OTel) Production Harness: proposal";
     font-family: "Red Hat Text";
     font-size: 8pt;
     color: #6A6E73;
