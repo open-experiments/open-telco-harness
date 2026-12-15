@@ -3,6 +3,7 @@
 tools/site/render_serving.py renders the in-use contracts of
 data/serving/slot-contracts.yaml between the slot-contracts markers. These
 tests keep the block equal to the spec, keep candidate contracts off the page,
+show the 2.5 checkpoints and open items,
 keep the section in place with its caller-language intro, label
 explanation, attribution, and pointer to the slot contract gate, and keep the Safety abstain
 phrases equal to the Safety evidence check table.
@@ -52,24 +53,40 @@ def test_render_block_matches_data():
 
 def test_render_in_use_only():
     in_use = [c for c in contracts() if c["status"] == "in-use"]
-    candidates = [c for c in contracts() if c["status"] == "candidate"]
-    assert len(in_use) == 7 and candidates
+    assert len(in_use) == 11
     rows = table_rows(block())
     names = [r[0] for r in rows]
     assert names == [f"{render_serving.ROLE_WORDS[c['slot']]} {c['generation']}" for c in in_use]
-    for c in candidates:
-        assert f"{render_serving.ROLE_WORDS[c['slot']]} {c['generation']}" not in names
-
-
-def test_render_no_candidate_text():
-    text = block()
-    assert "2.5" not in text
-    assert "Decison" not in text
     for c in contracts():
-        if c["status"] == "candidate":
-            assert c["id"] not in text
-            for cp in c["checkpoints"]:
-                assert cp["id"] not in text
+        if c["status"] != "in-use":
+            assert f"{render_serving.ROLE_WORDS[c['slot']]} {c['generation']}" not in names
+
+
+def test_render_25_checkpoints_and_open_items():
+    text = block()
+    for c in contracts():
+        if c["generation"] != "2.5":
+            continue
+        for cp in c["checkpoints"]:
+            assert f"`{cp['id']}` at revision `{cp['revision'][:8]}`" in text, cp["id"]
+        for o in c["open"]:
+            assert o["note"][1:] in text, o["note"]
+    for old in ("LLM-GRPO-Checkpoint", "Embedding-Checkpoint", "Reranker-Checkpoint", "Decison-Checkpoint"):
+        assert old not in text, old
+
+
+def test_render_null_alias_and_minimum():
+    rows = {r[0]: r for r in table_rows(block())}
+    assert rows["Decision 2.5"][1] == f"`POST /v1/systemone`, {render_serving.NO_ALIAS_WORDS}"
+    assert rows["Decision 2.5"][5] == render_serving.READOUT_WORDS["systemone-probabilities"]
+    assert "`max_tokens` (at least 64)" in rows["Safety 1.x"][3]
+
+
+def test_render_embedding_inputs():
+    text = block()
+    assert "The caller sends this Embedding 2.5 query input." in text
+    assert "task: search result | query: <text>" in text
+    assert "title: none | text: <text>" in text
 
 
 def test_render_stops_on_bad_spec(tmp_path):

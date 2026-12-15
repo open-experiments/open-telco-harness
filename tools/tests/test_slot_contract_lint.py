@@ -847,13 +847,23 @@ def test_bite_unknown_generation(tmp_path):
     assert "llm-large@3.0" in findings[0].message
 
 
-def test_bite_candidate_generation(tmp_path):
+def _with_candidate(monkeypatch, cid="decision@2.5"):
+    """The spec with one contract turned back into a candidate (no real contract is one)."""
+    spec = copy.deepcopy(sc.load_spec())
+    target = next(c for c in spec["contracts"] if c["id"] == cid)
+    target["status"] = "candidate"
+    monkeypatch.setattr(sc, "load_spec", lambda: spec)
+
+
+def test_bite_candidate_generation(tmp_path, monkeypatch):
+    _with_candidate(monkeypatch)
     findings = run(tmp_path, uc_page(decision_steps(), ["decision"], generations={"decision": "2.5"}))
     assert [f.code for f in findings] == ["DA007"], findings
     assert "candidate" in findings[0].message and "decision@2.5" in findings[0].message
 
 
-def test_bite_candidate_generation_without_data_path(tmp_path):
+def test_bite_candidate_generation_without_data_path(tmp_path, monkeypatch):
+    _with_candidate(monkeypatch)
     secs = use_case_sections()
     secs.pop("Data path and build")
     findings = run(tmp_path, render(uc_fm(["decision"], {"decision": "2.5"}), secs))

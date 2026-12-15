@@ -92,7 +92,10 @@ READOUT_WORDS = {
     "classify-probs": "Read the label and its probability in `probs`",
     "vector": "Use the vector as returned",
     "rerank-order": "Sort the documents by `relevance_score`",
+    "systemone-probabilities": "Read the gate answer's `choice`, `probabilities` and `confidence`",
 }
+# The endpoint cell of a contract whose request carries no model field.
+NO_ALIAS_WORDS = "model none: the gateway path selects it"
 SAFETY_EVIDENCE_CHECK = "../safety-autonomy-gating/README.md#safety-evidence-check"
 
 
@@ -408,17 +411,55 @@ def _codes(paths: list[str]) -> str:
 
 
 def _template_lead_in(c: dict, part: dict) -> str:
-    what = {"system": "system message", "user": "user message"}.get(part["role"], "prompt")
+    what = {
+        "system": "system message",
+        "user": "user message",
+        "query": "query input",
+        "document": "document input",
+    }.get(part["role"], "prompt")
     if c["template"]["variables"] and any("{" in line for line in part["lines"]):
         return f"The caller sends this {_contract_name(c)} {what}. Fill in each value in angle brackets:"
     return f"The caller sends this {_contract_name(c)} {what}:"
 
 
+def _supplied(c: dict) -> str:
+    """Required request fields, and minimum fields with their floor."""
+    out = []
+    for r in c["request"]:
+        if r["rule"] == "required":
+            out.append(_code(r["path"]))
+        elif r["rule"] == "minimum":
+            out.append(f"{_code(r['path'])} (at least {r['value']})")
+    return ", ".join(out) or "None"
+
+
+def _endpoint(c: dict) -> str:
+    alias = f"model {_code(c['model_alias'])}" if c["model_alias"] else NO_ALIAS_WORDS
+    return f"{_code(c['method'] + ' ' + c['path'])}, {alias}"
+
+
+def _checkpoint_line(c: dict) -> str | None:
+    """One line naming the pinned checkpoints and the open items, or None."""
+    pinned = [cp for cp in c["checkpoints"] if cp["revision"]]
+    opens = [o["note"] for o in c.get("open") or []]
+    if not pinned and not opens:
+        return None
+    text = f"{_contract_name(c)}:"
+    if pinned:
+        names = ", or ".join(f"{_code(cp['id'])} at revision {_code(cp['revision'][:8])}" for cp in pinned)
+        text += f" checkpoint {names}."
+    if opens:
+        first = opens[0][:1].lower() + opens[0][1:]  # lowercase after the colon (style guide)
+        text += " Open: " + " ".join([first] + opens[1:])
+    return text
+
+
 def slot_contracts_block(data_dir: Path = DATA_DIR) -> str:
     """The "Slot contracts" block: in-use contracts only, in spec order.
 
-    One table row per contract, a text fence per caller template part, and one
-    line naming the Safety abstain phrases. Candidate contracts are never shown.
+    One table row per contract, one line per contract with pinned checkpoints
+    or open items, a text fence per caller template part, and one line naming
+    the Safety abstain phrases. Candidate contracts are never shown.
     """
     contracts = [c for c in _load(data_dir, "slot-contracts.yaml")["contracts"] if c["status"] == "in-use"]
     rows = []
@@ -430,14 +471,15 @@ def slot_contracts_block(data_dir: Path = DATA_DIR) -> str:
         rows.append(
             [
                 _contract_name(c),
-                f"{_code(c['method'] + ' ' + c['path'])}, model {_code(c['model_alias'])}",
+                _endpoint(c),
                 ", ".join(_code(f"{r['path']} = {json.dumps(r['value'])}") for r in fixed) or "None",
-                _codes([r["path"] for r in c["request"] if r["rule"] == "required"]),
+                _supplied(c),
                 _codes([r["path"] for r in c["response"] if r["rule"] == "required"]),
                 READOUT_WORDS[kind],
             ]
         )
     parts = [_table(CONTRACT_COLUMNS, rows)]
+    parts += [line for line in map(_checkpoint_line, contracts) if line]
     for c in contracts:
         if c["template"]["location"] != "caller":
             continue

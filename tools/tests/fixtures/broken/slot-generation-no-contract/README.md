@@ -1,7 +1,7 @@
 ---
 id: "UC-DEMO-01"
 type: "use-case"
-title: "Fictional widget triage that declares a candidate slot generation (test fixture)"
+title: "Fictional widget triage that declares a slot generation with no contract (test fixture)"
 doc_status: "review"
 domain: "demo"
 flagship: true
@@ -30,7 +30,7 @@ card:
   audience: "Fictional demo engineers and their business owner"
   measures: ["Time to first triage"]
   risk: "A wrong fictional label slows the fix until an engineer catches it."
-slot_generations: {llm-small: "1.x", safety: "1.x", decision: "2.5"}
+slot_generations: {llm-small: "1.x", safety: "1.x", decision: "3.0"}
 placement:
   regional:
     runs: ["llm-small", "safety", "decision"]
