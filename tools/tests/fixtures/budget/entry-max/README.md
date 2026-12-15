@@ -114,6 +114,30 @@ Each window makes six model calls, all carrying the window id.
 {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Cause: supply loss; propose restart of wid-0117"}, "finish_reason": "stop"}]}
 ```
 
+```json
+{"model": "otel-classification", "input": ["<the window text>"]}
+```
+
+```json
+{"model": "otel-embedding", "input": ["<the query>"], "encoding_format": "float"}
+```
+
+```json
+{"model": "otel-reranker", "query": "<the query>", "documents": ["<a passage>"], "top_n": 5}
+```
+
+```json
+{"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": "<the card prompt with the retrieved passages>"}
+```
+
+```json
+{"model": "otel-llm-small", "messages": [{"role": "user", "content": "<the window summary>"}]}
+```
+
+```json
+{"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64, "chat_template_kwargs": {"enable_thinking": false}, "messages": [{"role": "system", "content": "<gate skill>"}, {"role": "user", "content": "<gate question>"}]}
+```
+
 ### Output and destination
 
 | Output | Fields | Destination |

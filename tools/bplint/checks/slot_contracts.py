@@ -21,12 +21,18 @@ DA006: a JSON example in Model call does not match its contract. A request
        unknown fields. A /v1/systemone request asks exactly one question,
        keyed as the contract's readout names it, with the contract's labels
        as its criteria. Each chat message needs a known role
-       and content or tool calls. Every fence in Model call must be tagged
+       and content or tool calls. Tool fields are checked when present:
+       tool names are plain identifiers and never a reserved recipient,
+       `tool_choice` is a known value or names a listed tool, and
+       `response_format` has a known shape. Every fence in Model call must be tagged
        json and parse. Prompt templates are checked line by line: fixed lines exactly,
-       page text by shape only. Every other fence except tool results and
+       page text by shape only; an `input` template needs one of its
+       prefixes on every input string. Every other fence except tool results and
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
-       its fields and readout are checked too.
+       its fields and readout are checked too. Every placed slot role must
+       show at least one matched request, except on the pages in
+       PLACED_ROLE_PENDING.
 DA007: a use-case page with a placement map and a Data path section has no
        `slot_generations`, its keys differ from the placed roles, or it names
        a slot generation with no contract or with only a candidate contract.
@@ -39,6 +45,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 from pathlib import Path
 
@@ -388,6 +395,33 @@ def _is_letter(token) -> bool:
     return isinstance(token, str) and len(token) == 1 and "A" <= token <= "Z"
 
 
+def _letter(token) -> str | None:
+    """The option letter a token stands for: exactly one uppercase letter once whitespace is stripped.
+
+    " A" counts as A; "a" and "The" count as no letter.
+    """
+    stripped = token.strip() if isinstance(token, str) else None
+    return stripped if _is_letter(stripped) else None
+
+
+def option_probs(top_logprobs, options) -> tuple[dict, float]:
+    """The Decision 2.0 readout: (renormalised probability per option letter, summed option-letter mass).
+
+    exp(logprob) of every top_logprobs token that is an option letter; tokens
+    that strip to the same letter add up; a missing letter counts 0. The gate
+    returns STOP when the mass is below the floor.
+    """
+    mass = {o: 0.0 for o in options}
+    for top in top_logprobs if isinstance(top_logprobs, list) else []:
+        if not isinstance(top, dict):
+            continue
+        letter, logprob = _letter(top.get("token")), top.get("logprob")
+        if letter in mass and _number(logprob):
+            mass[letter] += math.exp(logprob)
+    total = sum(mass.values())
+    return {o: (m / total if total else 0.0) for o, m in mass.items()}, total
+
+
 def _option_letters(request) -> set[str] | None:
     """Option letters from the request's user messages, or None when unknown."""
     if not isinstance(request, dict):
@@ -422,9 +456,8 @@ def _logprob_letters(request, response) -> list[str]:
         for entry in entries:
             for top in _items(entry, "top_logprobs"):
                 token = top.get("token")
-                # Tokenizers often emit " C" or "c"; read them as the letter C.
-                letter = token.strip().upper() if isinstance(token, str) else token
-                if _is_letter(letter) and letter not in options:
+                letter = _letter(token)
+                if letter is not None and letter not in options:
                     out.append(f"top_logprobs letter {token!r} is not one of the options ({listed})")
     return out
 
@@ -479,12 +512,22 @@ def _vector(request, response) -> list[str]:
     return []
 
 
-def _chat_message(request, response) -> list[str]:
+def _chat_message(request, response, check_names: bool = True) -> list[str]:
+    """Tool-call arguments are JSON strings; tool-call names are in the request's tools.
+
+    The name check runs only when `check_names` is set: a "same call" step
+    reuses an earlier request whose tool list the page may show in short.
+    """
     out = []
+    names = _request_tool_names(request) if check_names and isinstance(request, dict) else None
     for choice in _items(response, "choices"):
         message = choice.get("message")
         for call in _items(message, "tool_calls") if isinstance(message, dict) else []:
             function = call.get("function")
+            name = function.get("name") if isinstance(function, dict) else None
+            if names is not None and isinstance(name, str) and not is_placeholder(name) and name not in names:
+                listed = ", ".join(sorted(names)) if names else "none"
+                out.append(f"tool_calls[].function.name '{name}' is not one of the request's tools ({listed})")
             if not isinstance(function, dict) or "arguments" not in function:
                 continue
             args = function["arguments"]
@@ -495,6 +538,93 @@ def _chat_message(request, response) -> list[str]:
                 json.loads(args)
             except ValueError:
                 out.append(f"tool_calls[].function.arguments {args!r} does not parse as JSON")
+    return out
+
+
+TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
+# Recipients the chat template or tool parser reserves; a tool with one of these names is never called.
+RESERVED_TOOL_NAMES = ("self", "user", "commentary", "developer")
+TOOL_CHOICES = ("auto", "none", "required")
+RESPONSE_FORMAT_HINT = (
+    'response_format must be {"type": "text"}, {"type": "json_object"} or '
+    '{"type": "json_schema", "json_schema": {"name": ..., "schema": {...}}}'
+)
+
+
+def _request_tool_names(request) -> set | None:
+    """Names in the request's tools; an empty set without tools, None when a placeholder hides them."""
+    tools = request.get("tools") if isinstance(request, dict) else None
+    if is_placeholder(tools):
+        return None
+    names = set()
+    for tool in tools if isinstance(tools, list) else []:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if is_placeholder(tool) or is_placeholder(name):
+            return None
+        if isinstance(name, str):
+            names.add(name)
+    return names
+
+
+def _response_format_ok(fmt) -> bool:
+    if not isinstance(fmt, dict):
+        return False
+    kind = fmt.get("type")
+    if kind in ("text", "json_object"):
+        return set(fmt) == {"type"}
+    if kind != "json_schema" or set(fmt) != {"type", "json_schema"}:
+        return False
+    schema = fmt["json_schema"]
+    return (
+        isinstance(schema, dict)
+        and isinstance(schema.get("name"), str)
+        and bool(schema["name"])
+        and isinstance(schema.get("schema"), dict)
+        and set(schema) <= {"name", "schema", "strict", "description"}
+    )
+
+
+def tool_problems(body) -> list[str]:
+    """Tool names, `tool_choice` and `response_format` on a request; absent fields pass."""
+    if not isinstance(body, dict):
+        return []
+    out = []
+    tools = body.get("tools")
+    for i, tool in enumerate(tools if isinstance(tools, list) else []):
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if not isinstance(function, dict) or "name" not in function or is_placeholder(function["name"]):
+            continue
+        name = function["name"]
+        if not isinstance(name, str) or not TOOL_NAME.fullmatch(name) or name in RESERVED_TOOL_NAMES:
+            out.append(
+                f"tools[{i}] tool name {json.dumps(name)} must be a plain identifier (lowercase letters, "
+                f"digits and underscores, starting with a letter) and not {', '.join(RESERVED_TOOL_NAMES)}"
+            )
+    if "tool_choice" in body and not is_placeholder(body["tool_choice"]):
+        choice, names = body["tool_choice"], _request_tool_names(body)
+        function = choice.get("function") if isinstance(choice, dict) else None
+        if isinstance(choice, str) and choice in TOOL_CHOICES:
+            if choice != "none" and _empty(tools):
+                out.append(f"tool_choice \"{choice}\" needs tools in the request")
+        elif (
+            isinstance(choice, dict)
+            and set(choice) == {"type", "function"}
+            and choice["type"] == "function"
+            and isinstance(function, dict)
+            and isinstance(function.get("name"), str)
+        ):
+            name = function["name"]
+            if names is not None and not is_placeholder(name) and name not in names:
+                out.append(f"tool_choice names the tool '{name}', which is not in the request's tools")
+        else:
+            out.append(
+                'tool_choice must be "auto", "none", "required" or '
+                '{"type": "function", "function": {"name": ...}}, not ' + json.dumps(choice)
+            )
+    if "response_format" in body and not is_placeholder(body["response_format"]):
+        if not _response_format_ok(body["response_format"]):
+            out.append(RESPONSE_FORMAT_HINT)
     return out
 
 
@@ -612,16 +742,17 @@ _ABSTAIN_WORDING = re.compile(
 def _abstain_phrase(phrases: list[str], response) -> list[str]:
     """An abstaining Safety text must start with one of the card's abstain phrases.
 
-    One leading space is stripped first (the completions output starts with it).
-    A text abstains when it holds a card phrase anywhere or reads as an abstain.
+    All leading whitespace is stripped first (the completions output often
+    starts with a space or a newline). Empty output counts as an abstain. A
+    text abstains when it holds a card phrase anywhere or reads as an abstain.
     """
     out = []
     for choice in _items(response, "choices"):
         text = choice.get("text")
         if not isinstance(text, str) or is_placeholder(text):
             continue
-        body = text[1:] if text.startswith(" ") else text
-        if any(body.startswith(p) for p in phrases):
+        body = text.lstrip()
+        if not body or any(body.startswith(p) for p in phrases):
             continue
         if any(p.lower() in body.lower() for p in phrases) or _ABSTAIN_WORDING.search(body):
             out.append(f"choices[].text {text!r} reads as an abstain but does not start with one of the card's abstain phrases")
@@ -638,8 +769,12 @@ READOUTS = {
 }
 
 
-def readout_problems(contract: dict, request, response) -> list[str]:
-    """Cross-checks on a response; request-dependent checks skip an absent request."""
+def readout_problems(contract: dict, request, response, same_step: bool = True) -> list[str]:
+    """Cross-checks on a response; request-dependent checks skip an absent request.
+
+    `same_step` is False for a response in a "same call" step, which may follow
+    a request whose tool list was shown in short.
+    """
     readout = contract.get("readout") or {}
     kind = readout.get("kind")
     if kind == "abstain-phrase":
@@ -650,6 +785,8 @@ def readout_problems(contract: dict, request, response) -> list[str]:
     request = request if isinstance(request, dict) else None
     if kind == "systemone-probabilities":
         return _systemone(request, response, readout)
+    if kind == "chat-message":
+        return _chat_message(request, response, check_names=same_step)
     return check(request, response)
 
 
@@ -809,6 +946,47 @@ def _template_messages(c: dict, body: dict) -> list[str]:
         prompt = body.get("prompt")
         if prompt is not None:
             out += [f"prompt: {p}" for p in template_problems(prompt, parts[0]["lines"], variables)]
+    elif t.get("target") == "input" and parts:
+        out += input_prefix_problems(body.get("input"), parts)
+    return out
+
+
+def _prefix_pattern(prefix: str) -> re.Pattern:
+    """A template prefix as a pattern. The document title `none` stands for any non-empty title (the card's format)."""
+    pat = re.escape(prefix)
+    return re.compile(pat.replace(re.escape("title: none |"), r"title:\ [^|\n]*[^\s|][^|\n]*\ \|"))
+
+
+def input_prefix_problems(inp, parts) -> list[str]:
+    """Every input string starts with one of the template's prefixes and carries text after it.
+
+    `input` is one string or a list of strings; a placeholder (whole input or
+    one item) passes, and so does a placeholder after the prefix.
+    """
+    if inp is None or is_placeholder(inp):
+        return []
+    prefixes = []
+    for part in parts:
+        for line in part.get("lines") or []:
+            m = _VAR_LINE.fullmatch(line)
+            if m and m.group(1):
+                prefixes.append((m.group(1), _prefix_pattern(m.group(1))))
+    if not prefixes:
+        return []
+    items = [("input", inp)] if isinstance(inp, str) else [(f"input[{i}]", x) for i, x in enumerate(inp)] if isinstance(inp, list) else []
+    wanted = " or ".join(repr(p) for p, _ in prefixes)
+    out = []
+    for where, text in items:
+        if is_placeholder(text):
+            continue
+        if not isinstance(text, str):
+            out.append(f"{where} must be a string that starts with a prefix ({wanted})")
+            continue
+        m = next((m for _, pat in prefixes if (m := pat.match(text))), None)
+        if m is None:
+            out.append(f"{where} {text!r} must start with a prefix: {wanted}")
+        elif not text[m.end():].strip():
+            out.append(f"{where} must carry text after its prefix")
     return out
 
 
@@ -877,19 +1055,53 @@ def _resolve_request(body: dict, pairs, numbered: bool, gens: dict, recent: dict
 # A request with no contract: its responses are skipped, so one fault gives one finding.
 _UNMATCHED = object()
 
+# Pages exempt from the placed-role rule until each gains the request its
+# flow already describes; emptied by those page edits, then removed.
+PLACED_ROLE_PENDING = frozenset(
+    {
+        "broadband-digital-troubleshooting",
+        "camara-care-diagnostics",
+        "churn-risk-explanation",
+        "grounded-knowledge-assistant",
+        "oran-ric-xapp-assistant",
+        "ran-core-code-assistant",
+        "revenue-assurance-triage",
+        "signalling-attack-classification",
+        "spec-summarisation",
+        "oss-bss-architecture-guidance",
+    }
+)
 
-def _fence_findings(doc, steps, gens) -> list:
+
+def _placed_role_problems(doc, gens: dict, shown: set) -> list[str]:
+    """One problem per placed slot role with no matched request in Model call."""
+    if Path(doc.abs_path or doc.path).parent.name in PLACED_ROLE_PENDING:
+        return []
     out = []
+    for role in sorted(gens):
+        if role in shown:
+            continue
+        c = contract(f"{role}@{gens[role]}") or {}
+        who = c.get("model_alias") or f"POST {c.get('path')}"
+        out.append(f"the page places {role} but Model call shows no {who} request")
+    return out
+
+
+def _fence_findings(doc, steps, gens, model_call_line: int = 1) -> list:
+    out = []
+    shown: set[str] = set()  # slot roles with a matched request
 
     def report(line, cid, problems):
         out.extend(Finding(doc.path, line, 1, "error", CODE_FENCE, f"{cid}: {p}" if cid else p) for p in problems)
 
     recent: dict[str, tuple[dict, dict]] = {}  # otel_slot -> (contract, request), page order
+    faulted = False  # a fence error, unmatched request or orphan response already explains a gap
     for pairs, fences, numbered in steps:
         active = None
         for line, body in fences:
             if isinstance(body, _FenceError):
                 report(line, None, [body.message])
+                faulted = True
                 continue
             kind = _kind(body)
             if kind in ("tool_result", "tool_call"):
@@ -899,25 +1111,31 @@ def _fence_findings(doc, steps, gens) -> list:
                 if c is None:
                     report(line, None, problems)
                     active = _UNMATCHED
+                    faulted = True
                     continue
                 problems += field_problems(body, c["request"], c["model_alias"])
                 if (c.get("readout") or {}).get("kind") == "systemone-probabilities":
                     problems += systemone_request_problems(body, c["readout"])
+                problems += tool_problems(body)
                 problems += _template_messages(c, body)
                 report(line, c["id"], problems)
+                shown.add(c["slot"])
                 active = (c, body)
                 recent[otel_slot(c["slot"])] = active
                 continue
             if active is _UNMATCHED:
                 continue  # the request's finding covers its response
-            pair = active
+            pair, same_step = active, active is not None
             if pair is None and numbered and pairs:
                 pair = recent.get(pairs[0][0])
             if pair is None:
                 report(line, None, ["this response follows no request of its slot in the step or earlier on the page"])
+                faulted = True
                 continue
             c, request = pair
-            report(line, c["id"], field_problems(body, c["response"]) + readout_problems(c, request, body))
+            report(line, c["id"], field_problems(body, c["response"]) + readout_problems(c, request, body, same_step))
+    if not faulted:
+        report(model_call_line, None, _placed_role_problems(doc, gens, shown))
     return out
 
 
@@ -940,4 +1158,4 @@ def check(doc, ctx) -> list:
     start = subs[idx][1] - sec.body_line + 1
     end = subs[idx + 1][1] - sec.body_line if idx + 1 < len(subs) else len(lines)
     steps = _steps(lines[start:end], sec.body_line + start)
-    return _fence_findings(doc, steps, fm["slot_generations"])
+    return _fence_findings(doc, steps, fm["slot_generations"], subs[idx][1])

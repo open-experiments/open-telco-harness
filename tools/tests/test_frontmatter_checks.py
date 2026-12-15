@@ -231,15 +231,18 @@ def use_case_sections(ceiling="recommend-with-approval", roles=None):
 
     A ceiling that cannot write (inform, notify) drops the Concurrency and
     approvals H3, which DA004 allows on write-capable pages only. `roles`
-    (the placed roles) swaps the default llm-small request and response for
-    one request of a placed role when the page does not place llm-small.
+    (the placed roles) adds one request per placed role, so every placed
+    role shows a request (DA006); the default llm-small request and response
+    stay only when the page places llm-small.
     """
     data_path = DATA_PATH_BODY
-    if roles is not None and "llm-small" not in roles:
-        role = next((r for r in SLOT_REQUESTS if r in roles), None)
-        assert role, f"no request for roles {sorted(roles)}"
+    if roles is not None:
+        others = [r for r in SLOT_REQUESTS if r in roles]
+        assert others or "llm-small" in roles, f"no request for roles {sorted(roles)}"
         assert DEFAULT_FENCES in data_path
-        data_path = data_path.replace(DEFAULT_FENCES, "```json\n" + SLOT_REQUESTS[role] + "\n```")
+        fences = [DEFAULT_FENCES] if "llm-small" in roles else []
+        fences += ["```json\n" + SLOT_REQUESTS[r] + "\n```" for r in others]
+        data_path = data_path.replace(DEFAULT_FENCES, "\n\n".join(fences))
     if ceiling not in ("recommend-with-approval", "act-within-policy"):
         data_path = data_path.replace(CONCURRENCY_BLOCK + "\n", "")
     return {
@@ -457,7 +460,8 @@ def ad001(tmp_path, fm):
 
 
 def test_classification_page_with_head_retrain_passes(tmp_path):
-    assert lint(tmp_path, render(classify_fm(), use_case_sections())) == []
+    fm = classify_fm()
+    assert lint(tmp_path, render(fm, use_case_sections(roles=placed_roles(fm)))) == []
 
 
 def test_bring_rules_skip_when_bring_is_absent(tmp_path):
@@ -541,8 +545,8 @@ def embed_fm(rung):
 def test_rung_names_retrieval_only_with_the_embedding_slot(tmp_path):
     # skills alone does no retrieval, so it cannot sit on a page with the embedding slot
     assert "retrieval" in ad001(tmp_path, embed_fm("skills"))
-    assert lint(tmp_path, render(embed_fm("retrieval-and-skills"), use_case_sections())) == []
-    assert lint(tmp_path, render(embed_fm("retrieval"), use_case_sections())) == []
+    assert lint(tmp_path, render(embed_fm("retrieval-and-skills"), use_case_sections(roles=placed_roles(embed_fm("retrieval-and-skills"))))) == []
+    assert lint(tmp_path, render(embed_fm("retrieval"), use_case_sections(roles=placed_roles(embed_fm("retrieval"))))) == []
     # a rung that names retrieval needs the embedding slot
     for rung in ("retrieval-and-skills", "retrieval"):
         assert "retrieval" in ad001(tmp_path, use_case_fm(adaptation=dict(UC_ADAPTATION, rung=rung)))
@@ -559,7 +563,7 @@ def test_lora_data_only_with_lora_if_gap(tmp_path):
     msg = ad001(tmp_path, classify_fm(bring=[_item("classification-labels"), _item("lora-data")]))
     assert "lora-data" in msg
     ok = classify_fm(rung="lora-if-gap", bring=[_item("classification-labels"), _item("lora-data")])
-    assert lint(tmp_path, render(ok, use_case_sections())) == []
+    assert lint(tmp_path, render(ok, use_case_sections(roles=placed_roles(ok)))) == []
 
 
 NO_LLM_CLASSIFY_SLOTS = ["classification", "safety"]

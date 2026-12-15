@@ -83,6 +83,14 @@ Each request makes three model calls: one Classification call, one LLM call, and
 {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Label: power; reason: fictional supply alarm"}, "finish_reason": "stop"}]}
 ```
 
+```json
+{"model": "otel-classification", "input": ["<the window text>"]}
+```
+
+```json
+{"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": "<the card prompt with the retrieved passages>"}
+```
+
 ### Output and destination
 
 | Output | Fields | Destination |

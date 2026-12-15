@@ -610,8 +610,7 @@ def test_accepts_whole_h3_lead_ins(tmp_path):
         "`llm`: `POST /v1/chat/completions`, with the window and the tools.\n\n"
         + fence(LLM_REQUEST) + "\n" + fence(chat_response())
     )
-    roles = ["llm-large", "classification", "embedding", "reranker"]
-    assert run(tmp_path, uc_page(call, roles)) == []
+    assert run(tmp_path, uc_page(call, ["llm-large"])) == []
 
 
 def test_accepts_placement_absent(tmp_path):
@@ -698,7 +697,7 @@ def test_accepts_follow_up_lead_in_without_path(tmp_path):
 
 def test_bite_whole_h3_lead_in_names_other_slot(tmp_path):
     call = "`reranker`: `POST /v1/chat/completions`.\n\n" + fence(decision_request()) + "\n" + fence(decision_response())
-    findings = run(tmp_path, uc_page(call, ["decision", "reranker"]))
+    findings = run(tmp_path, uc_page(call, ["decision"]))
     assert [f.code for f in findings] == ["DA006"], findings
     assert "decision" in findings[0].message and "lead-in" in findings[0].message
 
@@ -816,7 +815,7 @@ def test_bite_whole_h3_wrong_path(tmp_path):
         "`classification`: `POST /classify`, with the window text.\n"
         "`llm`: `POST /v1/completions`, with the window.\n\n" + fence(LLM_REQUEST) + "\n" + fence(chat_response())
     )
-    findings = run(tmp_path, uc_page(call, ["llm-large", "classification"]))
+    findings = run(tmp_path, uc_page(call, ["llm-large"]))
     assert [f.code for f in findings] == ["DA006"], findings
 
 
@@ -1435,3 +1434,16 @@ def test_placed_role_counts_request_with_problems(tmp_path):
                 decision_request(top_logprobs=None), decision_response())  # fmt: skip
     findings = run(tmp_path, uc_page(call, ["decision"]))
     assert len(findings) == 1 and "top_logprobs" in findings[0].message, findings
+
+
+def test_accepts_same_call_tool_call_outside_short_tool_list(tmp_path):
+    # A "same call" step may return a tool the earlier request listed in short.
+    call = (step(1, "`llm`: `POST /v1/chat/completions`, with the tools.", tool_request(), tool_call_response("get_alarm"))
+            + step(2, "`llm`: the same call, with the results.", tool_call_response("submit_action_request")))  # fmt: skip
+    assert run(tmp_path, uc_page(call, ["llm-large"], generations={"llm-large": "2.5"})) == []
+
+
+def test_placed_role_waits_for_unmatched_request(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`.", {"model": "otel-llm-31b", "messages": []}, chat_response())
+    findings = run(tmp_path, uc_page(call, ["llm-large", "decision"]))
+    assert len(findings) == 1 and "otel-llm-31b" in findings[0].message, findings

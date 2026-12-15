@@ -87,6 +87,10 @@ Each request makes two model calls: one LLM call and one Safety call per request
 {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Label: power; reason: fictional supply alarm"}, "finish_reason": "stop"}]}
 ```
 
+```json
+{"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": "<the card prompt with the retrieved passages>"}
+```
+
 ### Output and destination
 
 | Output | Fields | Destination |

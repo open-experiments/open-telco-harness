@@ -140,6 +140,10 @@ Each request makes three model calls: one LLM call, one Safety call, and one Dec
 }
 ```
 
+```json
+{"model": "otel-safety", "temperature": 0, "max_tokens": 64, "prompt": "<the card prompt with the retrieved passages>"}
+```
+
 ### Output and destination
 
 | Output | Fields | Destination |
