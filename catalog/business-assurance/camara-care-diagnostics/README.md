@@ -106,7 +106,7 @@ The outcome is the lower of the model label and the policy ceiling for the capab
 | Care knowledge base search | None | Passages with their usage rights | `read` |
 | `submit_action_request` | None | The gate outcome for a case note or a TMF621 ticket | `notify` for a case note; `write_low` for a ticket, because it sends work to network operations |
 
-Number Verification is a session result from the customer's app, not a copilot tool. Risk classes follow the [decision gate schema](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json), which lets you map your own.
+Number Verification is a session result from the customer's app, not a copilot tool. Risk classes follow the [decision gate schema](https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json), which lets you map your own.
 
 ### Consent and privacy
 

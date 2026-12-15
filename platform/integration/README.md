@@ -83,7 +83,7 @@ Each `tools/call` follows these steps:
 | Read network analytics | 3GPP NWDAF | read |
 | Classify the root cause | OTel Classification slot, served as a tool | read |
 | Post an operations-channel message or a ticket comment, from the assist stage up | Operations chat, paging system, or ticket comment | notify |
-| `submit_action_request` | Action request in the [decision gate schema](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json) | action request |
+| `submit_action_request` | Action request in the [decision gate schema](https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json) | action request |
 
 NOTIFY works two ways. From the assist stage up, an agent may hold direct notify tools, such as an operations-channel message or a ticket comment, through the MCP Gateway; the shadow stage gets no notify role. An action request that the gate labels NOTIFY becomes a notification job that the action layer runs. Bind each notify role to the stage register, so the gateway's tool-role mapping enforces the stage for direct notify tools.
 

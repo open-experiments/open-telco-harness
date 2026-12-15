@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/use-case.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/use-case.schema.json",
   "title": "Use-case blueprint front matter",
   "type": "object",
   "additionalProperties": false,

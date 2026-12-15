@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/serving-flags.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/serving-flags.schema.json",
   "title": "Serving flags per slot and settings per setup",
   "description": "Source of truth for the serving page key flags fence. Each flag carries a one-sentence why; render hints keep the fence byte-identical.",
   "type": "object",

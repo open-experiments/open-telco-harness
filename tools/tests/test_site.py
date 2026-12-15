@@ -219,8 +219,8 @@ def test_contributor_page_source():
     assert "\n# Write a blueprint\n" in text
     assert "Templates" not in text
     for link in (
-        "https://github.com/ravisharma5/otel-telco-blueprints/issues/new",
-        "https://github.com/ravisharma5/otel-telco-blueprints/pulls",
+        "https://github.com/open-experiments/open-telco-harness/issues/new",
+        "https://github.com/open-experiments/open-telco-harness/pulls",
         "framework/style-guide.md",
         "framework/review-checklist.md",
     ):
@@ -228,12 +228,22 @@ def test_contributor_page_source():
 
 
 def test_contributor_link_in_footer_config():
-    assert 'href="/otel-telco-blueprints/templates/">Write a blueprint</a>' in CONFIG["copyright"]
+    assert 'href="/open-telco-harness/templates/">Write a blueprint</a>' in CONFIG["copyright"]
 
 
 def test_readme_links_contributor_page():
     text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "[Write a blueprint](https://ravisharma5.github.io/otel-telco-blueprints/templates/)" in text
+    assert "[Write a blueprint](https://open-experiments.github.io/open-telco-harness/templates/)" in text
+
+
+FORMER_NAME = "formerly otel telco production blueprints"
+
+
+def test_readme_naming_note():
+    text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if FORMER_NAME in ln.lower()]
+    assert len(lines) == 1, lines
+    assert re.search(r"\]\(architecture/crosswalk\.md(#[\w-]+)?\)", lines[0]), lines[0]
 
 
 def test_templates_page_renders(site_copy):

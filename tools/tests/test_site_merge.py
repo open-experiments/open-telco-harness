@@ -13,7 +13,7 @@ from tools.site import merge_site
 from tools.tests.conftest import REPO_ROOT
 
 LEGACY_PATH = REPO_ROOT / "tools/site/legacy-urls.txt"
-SITE_URL = "https://ravisharma5.github.io/otel-telco-blueprints/"
+SITE_URL = "https://open-experiments.github.io/open-telco-harness/"
 SAMPLE = "catalog/network-operations/alarm-triage-adaptation/"
 FLAGSHIP_LEGACY = [
     "catalog/",
@@ -352,26 +352,26 @@ def test_check_links_finds_broken(tmp_path):
     _write(
         tmp_path / "b/index.html",
         '<a href="../missing/">bad</a>'
-        '<img src="/otel-telco-blueprints/nope.png">'
-        '<a href="/otel-telco-blueprints/a/#top">ok</a>'
+        '<img src="/open-telco-harness/nope.png">'
+        '<a href="/open-telco-harness/a/#top">ok</a>'
         '<a href="#here">ok</a><a href="mailto:x@example.com">ok</a>'
         '<a href="../a/index.html?x=1">ok</a>',
     )
     broken = merge_site.check_links(tmp_path)
     assert len(broken) == 2, broken
     assert any("../missing/" in b for b in broken)
-    assert any("/otel-telco-blueprints/nope.png" in b for b in broken)
+    assert any("/open-telco-harness/nope.png" in b for b in broken)
 
 
 def test_check_links_clean(tmp_path):
-    _write(tmp_path / "index.html", '<a href="./">self</a><a href="/otel-telco-blueprints/.">root</a>')
+    _write(tmp_path / "index.html", '<a href="./">self</a><a href="/open-telco-harness/.">root</a>')
     assert merge_site.check_links(tmp_path) == []
 
 
 def _pdf_link_site(tmp_path):
     _write(
         tmp_path / "proposal/index.html",
-        '<a href="otel-telco-blueprints-proposal.pdf">pdf</a><a href="other.pdf">x</a>',
+        '<a href="open-telco-harness-proposal.pdf">pdf</a><a href="other.pdf">x</a>',
     )
     return tmp_path
 
@@ -391,7 +391,7 @@ def test_missing_pdf_fails_with_require_pdf(tmp_path, monkeypatch):
     monkeypatch.setenv("REQUIRE_PDF", "1")
     assert merge_site.optional_targets(site) == frozenset()
     broken = merge_site.check_links(site, merge_site.optional_targets(site))
-    assert "proposal/index.html: otel-telco-blueprints-proposal.pdf" in broken
+    assert "proposal/index.html: open-telco-harness-proposal.pdf" in broken
 
 
 def test_built_pdf_never_optional(tmp_path, monkeypatch):

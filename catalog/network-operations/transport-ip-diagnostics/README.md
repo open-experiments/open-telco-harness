@@ -340,7 +340,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 14 | Route refresh asks a peer to re-advertise its routes when the inbound policy changes, with no stored copy of all routes | project documentation | [RFC 2918](https://www.rfc-editor.org/rfc/rfc2918) |
 | 15 | The OpenConfig BGP neighbour model reports negotiated capabilities and received prefix counters | project documentation | [OpenConfig BGP neighbour model](https://raw.githubusercontent.com/openconfig/public/master/release/models/bgp/openconfig-bgp-neighbor.yang) |
 | 16 | A workflow approval node can expire; an expired request is denied and moves to the failure path | Red Hat guidance | [Using automation execution](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html-single/using_automation_execution/index) |
-| 17 | Rules decide `notify` and `write_high` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
+| 17 | Rules decide `notify` and `write_high` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
 
 ## Deploy and verify
 

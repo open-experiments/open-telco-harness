@@ -15,7 +15,7 @@ clarity_reviewed: "2026-12-06"
 | Rule 2 | Use tables instead of prose for comparisons, components, decisions, and risks |
 | Rule 3 | Every factual claim links its source |
 | Who it's for | Authors and reviewers of blueprints and reference pages |
-| Where budgets live | [`tools/bplint/budgets.yaml`](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/tools/bplint/budgets.yaml) |
+| Where budgets live | [`tools/bplint/budgets.yaml`](https://github.com/open-experiments/open-telco-harness/blob/main/tools/bplint/budgets.yaml) |
 | How to check | Run `make lint`, then follow the [review checklist](review-checklist.md) |
 
 ## Page skeletons
@@ -80,8 +80,8 @@ Use-case pages come in two tiers, set by `depth` in front matter. The linter pic
 
 | Tier | Template | What it holds |
 |---|---|---|
-| Recipe (`depth: recipe`) | [use-case recipe](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/templates/use-case-blueprint.md) | Every section filled, no stubs. *How it works* holds exactly one Mermaid flowchart with capability names only, then H3 tables such as the slots table and a worked example in prose. *Deploy and verify* holds numbered deploy steps and a `Check \| PB-02 gate or parameter` table, with no Owner column, before the related-work bullets |
-| Entry (`depth: entry`) | [catalog entry](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/templates/use-case-entry.md) | Every section filled, no stubs, shorter than a recipe. *How it works* holds numbered steps and a worked example in prose, with at most one optional Mermaid flowchart. *Deploy and verify* holds numbered deploy steps and the same verification table as a recipe |
+| Recipe (`depth: recipe`) | [use-case recipe](https://github.com/open-experiments/open-telco-harness/blob/main/templates/use-case-blueprint.md) | Every section filled, no stubs. *How it works* holds exactly one Mermaid flowchart with capability names only, then H3 tables such as the slots table and a worked example in prose. *Deploy and verify* holds numbered deploy steps and a `Check \| PB-02 gate or parameter` table, with no Owner column, before the related-work bullets |
+| Entry (`depth: entry`) | [catalog entry](https://github.com/open-experiments/open-telco-harness/blob/main/templates/use-case-entry.md) | Every section filled, no stubs, shorter than a recipe. *How it works* holds numbered steps and a worked example in prose, with at most one optional Mermaid flowchart. *Deploy and verify* holds numbered deploy steps and the same verification table as a recipe |
 
 On both tiers, *Governance* holds the action table and a parameter table with no values; recipes add a RACI table, and entries may. A flagship is always a recipe.
 
@@ -93,7 +93,7 @@ There's no Sandbox, Tested, or Maintained tier and no readiness level. The `sand
 
 ## Budget units
 
-Each section uses the unit that fits it. Tune the numbers in [`budgets.yaml`](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/tools/bplint/budgets.yaml) without code changes.
+Each section uses the unit that fits it. Tune the numbers in [`budgets.yaml`](https://github.com/open-experiments/open-telco-harness/blob/main/tools/bplint/budgets.yaml) without code changes.
 
 | Unit | What counts |
 |---|---|

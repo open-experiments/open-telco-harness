@@ -44,7 +44,7 @@ SITE = ROOT / "site"
 LEGACY = ROOT / "tools/site/legacy-urls.txt"
 MOVED = ROOT / "tools/site/moved-urls.txt"
 MKDOCS_CONFIG = ROOT / "mkdocs.yml"
-BASE_PATH = "/otel-telco-blueprints/"
+BASE_PATH = "/open-telco-harness/"
 OLD_PREFIX = "catalog/"
 NEW_PREFIX = "recipes/"
 # A legacy entry: catalog/ plus lowercase path segments, each ending in a slash.
@@ -54,7 +54,7 @@ LEGACY_ENTRY = re.compile(r"^catalog/(?:[a-z0-9][a-z0-9-]*/)*$")
 MOVED_OLD = re.compile(r"^[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)*/$")
 MOVED_NEW = re.compile(r"^[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)*/(?:#[a-z0-9-]+)?$")
 # Built by tools/site/build_pdf.py; may be skipped locally when Pango is missing.
-PROPOSAL_PDF = "proposal/otel-telco-blueprints-proposal.pdf"
+PROPOSAL_PDF = "proposal/open-telco-harness-proposal.pdf"
 SKIP_SCHEMES = ("http:", "https:", "mailto:", "tel:", "data:", "javascript:")
 
 def _redirect_template(script: str) -> str:

@@ -13,7 +13,7 @@ top_decisions:
   - "Give every item one owner and one PB-02 gate"
   - "Retrain only what a measured gap or a source change calls for"
 agent_school: [301, 401, 402, 403]
-clarity_reviewed: "2026-12-06"
+clarity_reviewed: "2026-12-15"
 ---
 
 <!-- Writing rules: framework/style-guide.md. Name each component by its role and the Red Hat product used. Write no product support status. -->
@@ -67,7 +67,7 @@ flowchart LR
   EG --> SV["Serving"]
 ```
 
-Harness here means the agent runtime harness in the [architecture overview](../../architecture/index.md), not agent-school's harness. It covers skills and capability manifests, the MCP tool gateway, retrieval, the decision gate, and the action layer.
+Harness here means the agent runtime harness in the [architecture overview](../../architecture/index.md), not agent-school's harness and not the project as a whole. It covers skills and capability manifests, the MCP tool gateway, retrieval, the decision gate, and the action layer.
 
 One item, from your systems to serving:
 

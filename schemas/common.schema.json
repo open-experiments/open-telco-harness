@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/common.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/common.schema.json",
   "title": "Shared definitions for blueprint front matter",
   "description": "Single source of truth for every enum.",
   "$defs": {

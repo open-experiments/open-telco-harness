@@ -1,25 +1,27 @@
 ---
 title: "Proposal"
 doc_status: done
-clarity_reviewed: "2026-12-06"
+clarity_reviewed: "2026-12-15"
 ---
 
 # Proposal: running Open Telco (OTel) models in production
 
 <!-- generated:facts-stamp start -->
 
-Facts checked as of 2026-12-14.
+Facts checked as of 2026-12-15.
 
 <!-- generated:facts-stamp end -->
 
-Download the proposal as a PDF: <a href="otel-telco-blueprints-proposal.pdf">otel-telco-blueprints-proposal.pdf</a>
+Formerly OTel Telco Production Blueprints. Operators write blueprints from their own findings, and this project is the harness they build them with.
+
+Download the proposal as a PDF: <a href="open-telco-harness-proposal.pdf">open-telco-harness-proposal.pdf</a>
 
 ## At a glance
 
-- **What it is:** blueprints for running the OTel model family in production for telecom use cases. OTel is the family of open telecom models (LLM, embedding, reranker, safety, decision, classification) from GSMA's Open Telco AI programme. Here, OTel never means OpenTelemetry, which these pages write in full ([naming rule](../framework/glossary.md#the-naming-rule)).
+- **What it is:** a harness for running the OTel model family in production for telecom use cases. OTel is the family of open telecom models (LLM, embedding, reranker, safety, decision, classification) from GSMA's Open Telco AI programme. Here, OTel never means OpenTelemetry, which these pages write in full ([naming rule](../framework/glossary.md#the-naming-rule)).
 - **Who it's for:** GSMA members and telecom operators.
 - **What's in it:** ten readiness questions, a reference architecture, eleven platform blueprints, and a catalog of use-case recipes.
-- **Open source:** the blueprints use Red Hat products to show how the solution works, and you can replace any component.
+- **Open source:** the pages use Red Hat products to show how the solution works, and you can replace any component.
 
 ## The problem
 
@@ -29,7 +31,7 @@ A benchmark score shows what a model can do on a task. It doesn't show what it t
 ## Where this fits
 
 GSMA's Open Telco AI programme provides open models, data, compute, and benchmarks that show what models can do on telecom tasks ([press release](https://www.gsma.com/newsroom/press-release/gsma-launches-open-telco-ai-to-accelerate-development-of-telco%E2%80%91grade-ai/)).
-These blueprints cover what it takes to run those models in production: the platform, the integrations, the safety gates, the evidence, and the operating model.
+This harness covers what it takes to run those models in production: the platform, the integrations, the safety gates, the evidence, and the operating model.
 GSMA publishes the programme's datasets and leaderboard on [Hugging Face](https://huggingface.co/GSMA).
 The architecture also maps onto the 13-component agent blueprint table as numbered by [agent-school](https://github.com/open-experiments/agent-school), an open project of hands-on agent courses.
 
@@ -37,7 +39,7 @@ The architecture also maps onto the 13-component agent blueprint table as number
 
 - **Models:** recipes pin OTel 2.0 checkpoints by revision. [PB-01](../platform/intake-model-selection/README.md) defines the intake path to swap in OTel 2.5 and later releases.
 - **Language:** recipes cover English only.
-- **Evidence:** designs and sourced recipes, plus one [offline replay of the closed-loop gate](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling) that uses no model. No OTel model has been evaluated live in these loops yet.
+- **Evidence:** designs and sourced recipes, plus one [offline replay of the closed-loop gate](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) that uses no model. No OTel model has been evaluated live in these loops yet.
 - **Products and builds:** the Red Hat products each page names fill roles, and you can replace any of them. You build the evidence writer and evidence store, the capability register, stateful mocks, your label taxonomies, and your golden sets ([PB-11](../platform/bring-your-own-data/README.md)).
 - **Sizing:** start from the [shared model pools](../platform/serving-routing-placement/README.md#shared-model-pools) and [sizing by hardware class](../platform/serving-routing-placement/README.md#sizing-by-hardware-class) tables in PB-04.
 
@@ -174,15 +176,15 @@ Reference implementations are planned for these four recipes first.
 
 ## The explorer
 
-The [use-case explorer](https://ravisharma5.github.io/otel-telco-blueprints/) shows every use case as a card.
+The [use-case explorer](https://open-experiments.github.io/open-telco-harness/) shows every use case as a card.
 Pick a goal, open a use case, and choose your hardware setup to see which models fit, where they run, and what you bring.
 
 ## What's next and how to engage
 
 - **Reference implementations:** deployable, evaluated builds of the four flagship recipes, once a cluster is available.
 - **Your data and policies:** start with [Bring your own data and policies](../platform/bring-your-own-data/README.md). It lists what to bring for each network domain, who owns it, and which gate checks it.
-- **Contribute:** propose a use case or a fix in the [repository](https://github.com/ravisharma5/otel-telco-blueprints).
-- **Supported products:** the blueprints make no support claims. Engage Red Hat for supported products.
+- **Contribute:** propose a use case or a fix in the [repository](https://github.com/open-experiments/open-telco-harness).
+- **Supported products:** the pages make no support claims. Engage Red Hat for supported products.
 
 <!-- vale Google.Colons = NO -->
 ## Appendix: Sources and evidence summary
@@ -191,7 +193,7 @@ Each use case links a source for every key claim. This table counts those source
 
 <!-- generated:evidence-summary start -->
 
-Counted from each page's Sources table on 2026-12-14. Each number is how many Sources rows on the page have that Basis.
+Counted from each page's Sources table on 2026-12-15. Each number is how many Sources rows on the page have that Basis.
 
 | Use case | Depth | Model card | Research | Red Hat guidance | Industry use case | Project documentation | Named gates | What you bring |
 |---|---|---|---|---|---|---|---|---|

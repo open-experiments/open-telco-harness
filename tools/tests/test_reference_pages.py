@@ -550,7 +550,7 @@ def test_overview_flows():
 GATE = REPO_ROOT / "architecture/decision-gate.md"
 GATE_SCHEMA_PATH = REPO_ROOT / "schemas/decision-gate.schema.json"
 GATE_SCHEMA_URL = (
-    "https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json"
+    "https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json"
 )
 GATE_LABELS = ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
 NUMERIC_DEFAULT = re.compile(r"\b0?\.\d+\b|\d+\s*%")
@@ -942,6 +942,23 @@ def test_crosswalk_no_extension_ids_in_prose():
     text = FENCE.sub("", body(CROSSWALK))
     prose = [ln for ln in text.splitlines() if not ln.lstrip().startswith("|")]
     assert re.findall(r"\bE[1-7]\b", "\n".join(prose)) == []
+
+
+def test_crosswalk_explains_the_harness_name():
+    text = " ".join(FENCE.sub("", body(CROSSWALK)).split())
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    narrow = [
+        s
+        for s in sentences
+        if '"Harness" row' in s
+        and all(w in s.lower() for w in ("agent loop", "memory", "context", "tool use"))
+        and "whole production stack" in s.lower()
+    ]
+    assert narrow, "no sentence contrasts the article's Harness row with the project name"
+    lower = text.lower()
+    assert "platform blueprint" in lower and "use-case blueprint" in lower
+    assert "formerly otel telco production blueprints" in lower
+    assert "[^" not in body(CROSSWALK)
 
 
 # ---------- final status after the clarity pass ----------

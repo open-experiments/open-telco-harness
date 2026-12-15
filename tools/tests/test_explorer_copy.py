@@ -480,3 +480,9 @@ def test_no_ideas_prose_in_astro_files():
         text = astro.read_text(encoding="utf-8")
         for sample in samples:
             assert sample not in text, f"{astro.relative_to(REPO_ROOT)} hard-codes: {sample}"
+
+
+def test_home_naming_note():
+    note = _copy()["home"]["hero"]["notes"]["naming"]
+    assert "formerly otel telco production blueprints" in note.lower()
+    assert _words(note) <= LIMITS["notes"]

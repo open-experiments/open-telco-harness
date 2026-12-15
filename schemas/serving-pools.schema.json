@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/serving-pools.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/serving-pools.schema.json",
   "title": "Shared model pools",
   "description": "One shared pool per tier and placement role, plus the admission bands that keep closed-loop calls ahead of other traffic. The serving page Shared model pools and admission tables are rendered from this file; weights come from slot-variants.yaml.",
   "type": "object",

@@ -2,8 +2,8 @@
 # --recheck-report <report>` after the source re-check; tools/tests/test_proposal.py
 # fails when sources_digest no longer matches the Sources tables, serving-data URLs,
 # extra_urls, and the URL lines of the architecture pages and the proposal.
-checked: "2026-12-14"
-sources_digest: "06f0aa2c058892c318d179287ead82d32a1de3c67fbbd8614cf1253197de0c94"
+checked: "2026-12-15"
+sources_digest: "52c7e364df0114fb247867b41ba9262a7b0d0bdafbd9bc2abe041934566f0c08"
 url_count: 330
 card_revisions:
   OTel-2.0-Decision-26B-A4B-4bit: "7ff608e3"
@@ -32,4 +32,4 @@ extra_urls:
   - https://www.gsma.com/newsroom/press-release/gsma-launches-open-telco-ai-to-accelerate-development-of-telco%E2%80%91grade-ai/
   - https://huggingface.co/GSMA
   - https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/docs/RoadMap.md
-  - https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling
+  - https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling

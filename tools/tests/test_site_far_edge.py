@@ -219,7 +219,7 @@ SCG = "ideas/site-change-risk-gate"
 PB06_STAGED = "../../../platform/safety-autonomy-gating/README.md#staged-autonomy"
 PB04_SETTINGS = "../../../platform/serving-routing-placement/README.md#key-settings-per-setup"
 TMF_AN = "https://www.tmforum.org/wp-content/uploads/2019/05/22553-Autonomous-Networks-whitepaper.pdf"
-CLOSED_LOOP_FOLDER = "https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling"
+CLOSED_LOOP_FOLDER = "https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling"
 CODE_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
 EXPECTED_H2 = [
     "Problem and value", "How it works", "Data path and build", "What you need",

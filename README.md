@@ -1,21 +1,23 @@
 ---
-title: "Open Telco (OTel) Production Blueprints"
+title: "Open Telco (OTel) Production Harness"
 doc_status: done
-clarity_reviewed: "2026-11-14"
+clarity_reviewed: "2026-12-15"
 ---
 
-# Open Telco (OTel) Production Blueprints
+# Open Telco (OTel) Production Harness
 
 ## At a glance
 
 | Item | Answer |
 |---|---|
-| What | Blueprints for running the OTel model family in production for telecom use cases, on Red Hat products |
+| What | A harness for running the OTel model family in production for telecom use cases: use-case recipes and platform blueprints, on Red Hat products |
 | Who | GSMA members and telecom operators |
-| Sources | Every blueprint links the source for each key claim: model card, research, Red Hat guidance, industry use case, or project documentation |
+| Sources | Every page links the source for each key claim: model card, research, Red Hat guidance, industry use case, or project documentation |
 | Open source | Red Hat products show how the solution works. Any component can be replaced (no product support claims) |
-| Website | [Docs site on GitHub Pages](https://ravisharma5.github.io/otel-telco-blueprints/) |
+| Website | [Docs site on GitHub Pages](https://open-experiments.github.io/open-telco-harness/) |
 | Start here | [Definitions](framework/definitions.md), then the [glossary](framework/glossary.md) |
+
+Formerly OTel Telco Production Blueprints. Operators write blueprints from their own findings, and this project is the harness they build them with ([why the name](architecture/crosswalk.md#table-1-rows)).
 
 In this repository, "OTel" means the OTel model family, not OpenTelemetry.
 
@@ -25,7 +27,7 @@ In this repository, "OTel" means the OTel model family, not OpenTelemetry.
 - [Glossary](framework/glossary.md): one meaning per term.
 - [Style guide](framework/style-guide.md): page skeletons, budgets, and writing rules.
 - [Review checklist](framework/review-checklist.md): what a doc needs before it's done.
-- [Write a blueprint](https://ravisharma5.github.io/otel-telco-blueprints/templates/): how to propose a use case, the three templates, and the checks every page passes.
+- [Write a blueprint](https://open-experiments.github.io/open-telco-harness/templates/): how to propose a use case, the three templates, and the checks every page passes.
 - [Templates](templates/): the raw template files.
 
 ## How to lint

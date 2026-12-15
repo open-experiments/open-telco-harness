@@ -28,7 +28,7 @@ LOCK_PATH = EXPLORER / "package-lock.json"
 COPY_PATH = EXPLORER / "src/content/copy.md"
 NODE_VERSION = "26.13.1"
 ASTRO_VERSION = "7.4.11"
-BASE = "/otel-telco-blueprints/"
+BASE = "/open-telco-harness/"
 NAV = ["Use cases", "Recipes", "Platform", "Architecture", "Framework", "Proposal"]
 NAV_PATHS = ["", "recipes/", "platform/", "architecture/", "framework/", "proposal/"]
 # Native packages the build loads on Linux x64 CI. Each must ship as an optional,
@@ -396,7 +396,13 @@ def test_home_title_and_lang(explorer_dist):
     html = tree.root.find_all(lambda n: n.tag == "html")[0]
     assert html.attrs.get("lang") == "en"
     title = tree.root.find_all(lambda n: n.tag == "title")[0].text()
-    assert title == "Open Telco (OTel) Blueprints: telecom AI use cases in production"
+    assert title == "Open Telco (OTel) Production Harness: run telecom AI use cases"
+
+
+@pytest.mark.site_output
+def test_home_naming_note(explorer_dist):
+    text = " ".join((explorer_dist / "index.html").read_text(encoding="utf-8").split())
+    assert "Formerly OTel Telco Production Blueprints." in text
 
 
 @pytest.mark.site_output

@@ -8,10 +8,10 @@ from tools.tests.conftest import REPO_ROOT
 from tools.tests.test_platform_pages import section_text
 
 CLOSED_LOOP = REPO_ROOT / "catalog/agentic-operations/closed-loop-incident-handling/README.md"
-IMPL = "https://github.com/ravisharma5/otel-telco-blueprints-impl"
+IMPL = "https://github.com/open-experiments/open-telco-harness-impl"
 QUICKSTART = f"{IMPL}/tree/main/closed-loop-incident-handling"
 REPORT_RE = re.compile(
-    r"\(https://github\.com/ravisharma5/otel-telco-blueprints-impl/blob/main/closed-loop-incident-handling/results/"
+    r"\(https://github\.com/open-experiments/open-telco-harness-impl/blob/main/closed-loop-incident-handling/results/"
     r"\d{4}-\d{2}-\d{2}/report\.md\)"
 )
 BANNED = re.compile(

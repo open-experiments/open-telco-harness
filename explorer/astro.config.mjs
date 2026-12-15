@@ -5,8 +5,8 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://ravisharma5.github.io',
-  base: '/otel-telco-blueprints',
+  site: 'https://open-experiments.github.io',
+  base: '/open-telco-harness',
   trailingSlash: 'always',
   outDir: './dist',
   build: {

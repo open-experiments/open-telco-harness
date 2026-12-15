@@ -104,7 +104,7 @@ The outcome is the lower of the model label and the policy ceiling for the capab
 | Read job status and structured results, never job output, through the automation MCP server in read-only mode | `read` | The agent; it can never launch a job |
 | `submit_action_request` | The class of the requested action: `notify`, `write_low`, or `write_high` | The agent; its only write path |
 
-Risk classes follow the [decision gate schema](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/schemas/decision-gate.schema.json). The gateway denies any call that no role allows, the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization).
+Risk classes follow the [decision gate schema](https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json). The gateway denies any call that no role allows, the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization).
 
 ### Slots and checkpoints
 
@@ -386,7 +386,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 11 | Agent tasks can be scored by checking the end state of stateful mocked systems | research | [tau2-bench](https://github.com/sierra-research/tau2-bench) |
 | 12 | Zero events in n trials bounds the event rate below about 3/n at 95% confidence | research | [If nothing goes wrong, is everything all right? JAMA](https://pubmed.ncbi.nlm.nih.gov/6827763/) |
 | 13 | At Level 3 the system also shares analysis and decision, and levels apply to selected scenarios | project documentation | [TM Forum Autonomous Networks whitepaper](https://www.tmforum.org/wp-content/uploads/2019/05/22553-Autonomous-Networks-whitepaper.pdf) |
-| 14 | An offline replay of this recipe's gate on recorded labels and stateful mocks reports gate outcomes, trajectory checks, and a false-ACT rate with its interval, and uses no model | project documentation | [Closed-loop offline results report](https://github.com/ravisharma5/otel-telco-blueprints-impl/blob/main/closed-loop-incident-handling/results/2026-12-08/report.md) |
+| 14 | An offline replay of this recipe's gate on recorded labels and stateful mocks reports gate outcomes, trajectory checks, and a false-ACT rate with its interval, and uses no model | project documentation | [Closed-loop offline results report](https://github.com/open-experiments/open-telco-harness-impl/blob/main/closed-loop-incident-handling/results/2026-12-08/report.md) |
 | 15 | gNMI `Get` returns state snapshots, `Subscribe` supports `ONCE`, `POLL`, and `STREAM` and defaults to `STREAM`, and the server authorizes each RPC | project documentation | [gNMI specification](https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md) |
 | 16 | The rulebook `webhook` source serves TLS only when a certificate file is set, and checks a bearer token or client certificate only when configured | project documentation | [Event-Driven Ansible webhook source](https://github.com/ansible/event-driven-ansible/blob/main/extensions/eda/plugins/event_source/webhook.py) |
 | 17 | A rulebook throttle with `once_within` and `group_by_attributes` runs the action once and suppresses later matches until the window expires | project documentation | [ansible-rulebook conditions](https://github.com/ansible/ansible-rulebook/blob/main/docs/conditions.rst) |
@@ -418,7 +418,7 @@ Apply these settings in order. No class rises past its stage until the gates pas
 | Raise the ceiling to ACT only after offline replay meets the false-ACT budget | [False-ACT method](../../../platform/evaluation-acceptance/README.md#false-act-method) |
 
 - Agent-school: courses 101, 301, 302, and 403 build the assistant loop, the approval gate, and gateway policies, and measure OTel 2.0, in the [agent-school roadmap](https://github.com/open-experiments/agent-school/blob/main/docs/RoadMap.md)
-- Reference implementation: the [offline quickstart](https://github.com/ravisharma5/otel-telco-blueprints-impl/tree/main/closed-loop-incident-handling) replays incidents through the gate on a laptop, with no GPU and no model
+- Reference implementation: the [offline quickstart](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) replays incidents through the gate on a laptop, with no GPU and no model
 - TM Forum: [TMF642](https://github.com/tmforum-apis/TMF642_AlarmManagement) and [TMF621](https://github.com/tmforum-apis/TMF621_TroubleTicket) API contracts
 
 ## Limitations
