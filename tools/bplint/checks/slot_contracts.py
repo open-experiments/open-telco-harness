@@ -5,15 +5,22 @@ generation (for example decision@2.0). A use-case page says which generation
 each placed slot role runs in its front matter field `slot_generations`.
 
 DA006: a JSON example in Model call does not match its contract. A request
-       (an object with "model" and none of the response keys) is matched to a
-       contract through its model name; its step lead-in (`slot`: `POST /path`)
-       must name the contract's slot and path. A request needs a lead-in; a
+       (an object with "model" or "questions" and none of the response keys)
+       is matched to a contract through its model name's slot and the page's
+       declared generation of that slot. A request with no "model" (decision
+       2.5 on /v1/systemone) is matched through its step lead-in's slot and
+       the declared generation, whose contract must have no model alias. Its
+       step lead-in (`slot`: `POST /path`) must name the contract's slot and
+       path. A request needs a lead-in; a
        follow-up step's lead-in may leave out the path once an earlier
        request of the same slot on the page has set it. Without a numbered
        list, a bare `POST /path` that names no slot also counts. Field rules are checked per
        fence: required (null, "", [] and {} count as missing), forbidden,
        fixed (0 and false differ; a `<...>` placeholder never stands in for a
-       fixed value), and unknown fields. Each chat message needs a known role
+       fixed value), minimum (a number at or above the rule's value), and
+       unknown fields. A /v1/systemone request asks exactly one question,
+       keyed as the contract's readout names it, with the contract's labels
+       as its criteria. Each chat message needs a known role
        and content or tool calls. Every fence in Model call must be tagged
        json and parse. Prompt templates are checked line by line: fixed lines exactly,
        page text by shape only. Every other fence except tool results and
@@ -62,12 +69,19 @@ def contract(cid: str) -> dict | None:
 
 @functools.lru_cache(maxsize=1)
 def in_use_by_alias() -> dict:
-    """Model alias -> in-use contract (one per alias)."""
-    return {
-        c["model_alias"]: c
-        for c in load_spec().get("contracts") or []
-        if c.get("status") == "in-use" and c.get("model_alias")
-    }
+    """Model alias -> slot role of the in-use contracts.
+
+    One served name per slot: an alias may cover several generations of one
+    slot (the page's slot_generations picks the contract), never two slots.
+    """
+    out: dict[str, str] = {}
+    for c in load_spec().get("contracts") or []:
+        alias = c.get("model_alias")
+        if c.get("status") != "in-use" or not alias:
+            continue
+        if out.setdefault(alias, c["slot"]) != c["slot"]:
+            raise ValueError(f"model alias '{alias}' names two slots: {out[alias]} and {c['slot']}")
+    return out
 
 
 def otel_slot(role: str) -> str:
@@ -181,6 +195,21 @@ def _fixed_problems(node, segs, path: str, want) -> list[str]:
     return out
 
 
+def _minimum_problems(body, segs, path: str, floor) -> list[str]:
+    """The field must be present and a number at or above `floor`; a placeholder passes."""
+    if _missing(body, segs):
+        return [f"missing {path}; it must be at least {floor}"]
+    out = []
+    for value in _values(body, segs):
+        if is_placeholder(value):
+            continue
+        if not _number(value):
+            out.append(f"{path} must be a number of at least {floor}, not {json.dumps(value)}")
+        elif value < floor:
+            out.append(f"{path} must be at least {floor}, not {json.dumps(value)}")
+    return out
+
+
 def _same(value, want) -> bool:
     """Equality that tells 0 from false and 1 from true."""
     if isinstance(value, bool) or isinstance(want, bool):
@@ -242,6 +271,8 @@ def field_problems(body, rules: list[dict], model_alias: str | None = None) -> l
             out.append(f"forbidden field {path}")
         elif rule == "fixed":
             out += _fixed_problems(body, segs, path, r.get("value"))
+        elif rule == "minimum":
+            out += _minimum_problems(body, segs, path, r.get("value"))
     named = [r.get("path", "") for r in rules]
     rest = {k: v for k, v in body.items() if not (model_alias is not None and k == "model")}
     _unknown(rest, named, "", out)
@@ -467,6 +498,109 @@ def _chat_message(request, response) -> list[str]:
     return out
 
 
+def _questions(request) -> dict | None:
+    """The request's questions object, or None when absent or a placeholder."""
+    qs = request.get("questions") if isinstance(request, dict) else None
+    return qs if isinstance(qs, dict) and not is_placeholder(qs) else None
+
+
+def systemone_request_problems(request, readout: dict) -> list[str]:
+    """Shape of a /v1/systemone request: one choice question, keyed and labelled as the readout says."""
+    qs = _questions(request)
+    if qs is None:
+        return []
+    out = []
+    key, labels = readout.get("question"), list(readout.get("labels") or [])
+    if len(qs) != 1:
+        out.append(f"questions must hold exactly one question, keyed '{key}'; found {len(qs)}")
+    elif key and key not in qs:
+        out.append(f"the question must be keyed '{key}', not '{next(iter(qs))}'")
+    for qid, q in qs.items():
+        if is_placeholder(q):
+            continue
+        if not isinstance(q, dict):
+            out.append(f"questions.{qid} must be an object with type, instructions and criteria")
+            continue
+        if q.get("type") != "choice":
+            out.append(f"questions.{qid}.type must be \"choice\", not {json.dumps(q.get('type'))}")
+        if _empty(q.get("instructions")):
+            out.append(f"questions.{qid} needs instructions")
+        criteria = q.get("criteria")
+        if is_placeholder(criteria):
+            continue
+        if not isinstance(criteria, dict) or len(criteria) < 2:
+            out.append(f"questions.{qid}.criteria must be an object with two or more options")
+        elif qid == key and labels and set(criteria) != set(labels):
+            out.append(
+                f"questions.{qid}.criteria keys must be {', '.join(labels)}; found {', '.join(map(str, criteria))}"
+            )
+    return out
+
+
+def _confidence(probs: list[float]) -> float:
+    """strands-decider's confidence: (N * pmax - 1) / (N - 1), clamped to 0..1; 1.0 for N <= 1."""
+    n = len(probs)
+    if n <= 1:
+        return 1.0
+    return min(1.0, max(0.0, (n * max(probs) - 1) / (n - 1)))
+
+
+def _systemone_answer(qid: str, answer: dict, options: list[str] | None, want_type) -> list[str]:
+    out = []
+    where = f"answers.{qid}"
+    if want_type is not None and answer.get("type") != want_type:
+        out.append(f"{where}.type {json.dumps(answer.get('type'))} must equal the question's type {json.dumps(want_type)}")
+    probs = answer.get("probabilities")
+    if not isinstance(probs, dict) or is_placeholder(probs) or not all(_number(v) for v in probs.values()):
+        return out
+    if options is not None and set(probs) != set(options):
+        out.append(f"{where}.probabilities keys must be the options {', '.join(options)}; found {', '.join(probs)}")
+    if any(not 0 <= v <= 1 for v in probs.values()):
+        out.append(f"{where}.probabilities must each be between 0 and 1")
+    elif probs and abs(sum(probs.values()) - 1) > 0.011:
+        out.append(f"{where}.probabilities sum to {sum(probs.values()):.3f}, not 1")
+    choice = answer.get("choice")
+    if isinstance(choice, str) and not is_placeholder(choice) and probs:
+        top = max(probs.values())
+        if probs.get(choice) != top:
+            best = next(k for k, v in probs.items() if v == top)
+            out.append(f"{where}.choice '{choice}' is not the most probable option; '{best}' is")
+    conf = answer.get("confidence")
+    if _number(conf) and probs:
+        want = round(_confidence(list(probs.values())), 4)
+        if abs(conf - want) > 1e-3:
+            out.append(f"{where}.confidence {conf} must be {want}, from (N x pmax - 1) / (N - 1) over the probabilities")
+    return out
+
+
+def _systemone(request, response, readout: dict | None = None) -> list[str]:
+    """Answers of a /v1/systemone response against the request's questions (and the readout labels)."""
+    answers = response.get("answers") if isinstance(response, dict) else None
+    if not isinstance(answers, dict) or is_placeholder(answers):
+        return []
+    readout = readout or {}
+    key, labels = readout.get("question"), list(readout.get("labels") or []) or None
+    qs = _questions(request)
+    out = []
+    if qs is not None:
+        for qid in qs:
+            if qid not in answers:
+                out.append(f"answers.{qid} is missing; every question needs an answer")
+        out += [f"answers.{qid} answers no question in the request" for qid in answers if qid not in qs]
+    for qid, answer in answers.items():
+        if not isinstance(answer, dict) or (qs is not None and qid not in qs):
+            continue
+        q = qs.get(qid) if qs is not None else None
+        criteria = q.get("criteria") if isinstance(q, dict) else None
+        if isinstance(criteria, dict) and not is_placeholder(criteria):
+            options = list(criteria)
+        else:
+            options = labels if qid == key else None
+        want_type = q.get("type") if isinstance(q, dict) and isinstance(q.get("type"), str) else None
+        out += _systemone_answer(qid, answer, options, want_type)
+    return out
+
+
 # Wording that reads as "I cannot answer"; such a Safety text must use a card phrase.
 _ABSTAIN_WORDING = re.compile(
     r"\b(?:I (?:do not|don't|cannot|can't|could not|couldn't|am unable to|was unable to)\b"
@@ -500,6 +634,7 @@ READOUTS = {
     "rerank-order": _rerank_order,
     "vector": _vector,
     "chat-message": _chat_message,
+    "systemone-probabilities": _systemone,
 }
 
 
@@ -512,7 +647,10 @@ def readout_problems(contract: dict, request, response) -> list[str]:
     check = READOUTS.get(kind)
     if check is None or not isinstance(response, dict):
         return []
-    return check(request if isinstance(request, dict) else None, response)
+    request = request if isinstance(request, dict) else None
+    if kind == "systemone-probabilities":
+        return _systemone(request, response, readout)
+    return check(request, response)
 
 
 # ---- pages ------------------------------------------------------------------
@@ -529,7 +667,7 @@ _FENCE_OPEN = re.compile(r"^[ \t]*(```|~~~)[ \t]*(\w*)")
 def _kind(body) -> str:
     """request, tool_result, tool_call, or response (the plan-01 partition)."""
     if isinstance(body, dict):
-        if "model" in body and not any(k in body for k in RESPONSE_KEYS):
+        if ("model" in body or "questions" in body) and not any(k in body for k in RESPONSE_KEYS):
             return "request"
         if body.get("role") == "tool":
             return "tool_result"
@@ -630,7 +768,7 @@ def _generation_findings(doc, fm, roles, has_data_path) -> list:
         if has_data_path:
             msgs.append(
                 "front matter needs slot_generations: one entry per placed slot role "
-                f"({', '.join(sorted(roles))}), each '2.0' or '1.x' as data/serving/slot-contracts.yaml lists"
+                f"({', '.join(sorted(roles))}), each a generation that data/serving/slot-contracts.yaml lists, such as '2.5', '2.0' or '1.x'"
             )
     elif not isinstance(gens, dict) or not gens:
         msgs.append("slot_generations must map each placed slot role to a generation")
@@ -674,6 +812,68 @@ def _template_messages(c: dict, body: dict) -> list[str]:
     return out
 
 
+def _lead_in_problems(c: dict, who: str, pairs, numbered: bool, recent: dict) -> list[str]:
+    """The step lead-in must name the contract's slot and path; `who` names the request in messages."""
+    slot = otel_slot(c["slot"])
+    want = f"`{slot}`: `POST {c['path']}`"
+    problems = []
+    if numbered:
+        if not pairs:
+            problems.append(f"the step holding this request needs a lead-in {want}")
+        for lead_slot, path in pairs:
+            if lead_slot != slot:
+                problems.append(f"the step lead-in names `{lead_slot}`, but {who} is the `{slot}` slot")
+            elif path and path != c["path"]:
+                problems.append(f"the step lead-in says POST {path}; the contract path is POST {c['path']}")
+            elif not path and slot not in recent:
+                problems.append(
+                    f"the step lead-in names no POST path and no earlier `{slot}` request on the page sets one; use {want}"
+                )
+    else:
+        named = [p for s, p in pairs if s == slot]
+        bare = [p for s, p in pairs if s is None]
+        if named and c["path"] not in named:
+            problems.append(f"the `{slot}` lead-in says POST {named[0]}; the contract path is POST {c['path']}")
+        elif not named and c["path"] not in bare:
+            problems.append(f"no lead-in {want} names the path of this request")
+    return problems
+
+
+def _resolve_request(body: dict, pairs, numbered: bool, gens: dict, recent: dict):
+    """(contract, lead-in problems) for a request, or (None, problems) when it matches no contract.
+
+    A request with "model" resolves through the alias's slot; one without it
+    through the step lead-in's slot. Either way the page's declared generation
+    of that slot picks the contract.
+    """
+    if "model" not in body:
+        slots = [s for s, _ in pairs if s]
+        if not slots:
+            return None, ["a request with no model needs a step lead-in that names its slot, such as `decision`: `POST /v1/systemone`"]
+        roles = [r for r in gens if otel_slot(r) == slots[0]]
+        if not roles:
+            return None, [f"the request with no model sits under a `{slots[0]}` lead-in, a slot the page does not place"]
+        cids = [f"{r}@{gens[r]}" for r in roles]
+        c = next((contract(cid) for cid in cids if (contract(cid) or {}).get("model_alias", "") is None), None)
+        if c is None:
+            return None, [
+                f"the request has no model, which only a contract without a model alias allows; the page declares "
+                f"generation {', '.join(cids)}, whose requests need a model"
+            ]
+        return c, _lead_in_problems(c, "this request", pairs, numbered, recent)
+    model = body.get("model")
+    if not isinstance(model, str):
+        return None, [f"model must be a string naming a slot contract, not {json.dumps(model)}"]
+    role = in_use_by_alias().get(model)
+    if role is None:
+        names = ", ".join(sorted(in_use_by_alias()))
+        return None, [f"model '{model}' names no slot contract; use one of {names}"]
+    if role not in gens:
+        return None, [f"model '{model}' runs slot role {role}, which the page does not place"]
+    c = contract(f"{role}@{gens[role]}")
+    return c, _lead_in_problems(c, f"model '{model}'", pairs, numbered, recent)
+
+
 # A request with no contract: its responses are skipped, so one fault gives one finding.
 _UNMATCHED = object()
 
@@ -695,50 +895,18 @@ def _fence_findings(doc, steps, gens) -> list:
             if kind in ("tool_result", "tool_call"):
                 continue
             if kind == "request":
-                model = body.get("model")
-                if not isinstance(model, str):
-                    report(line, None, [f"model must be a string naming a slot contract, not {json.dumps(model)}"])
+                c, problems = _resolve_request(body, pairs, numbered, gens, recent)
+                if c is None:
+                    report(line, None, problems)
                     active = _UNMATCHED
                     continue
-                c0 = in_use_by_alias().get(model)
-                if c0 is None:
-                    names = ", ".join(sorted(in_use_by_alias()))
-                    report(line, None, [f"model '{body.get('model')}' names no slot contract; use one of {names}"])
-                    active = _UNMATCHED
-                    continue
-                role = c0["slot"]
-                if role not in gens:
-                    report(line, None, [f"model '{body.get('model')}' runs slot role {role}, which the page does not place"])
-                    active = _UNMATCHED
-                    continue
-                c = contract(f"{role}@{gens[role]}")
-                slot = otel_slot(role)
-                problems = []
-                want = f"`{slot}`: `POST {c['path']}`"
-                if numbered:
-                    if not pairs:
-                        problems.append(f"the step holding this request needs a lead-in {want}")
-                    for lead_slot, path in pairs:
-                        if lead_slot != slot:
-                            problems.append(f"the step lead-in names `{lead_slot}`, but model '{model}' is the `{slot}` slot")
-                        elif path and path != c["path"]:
-                            problems.append(f"the step lead-in says POST {path}; the contract path is POST {c['path']}")
-                        elif not path and slot not in recent:
-                            problems.append(
-                                f"the step lead-in names no POST path and no earlier `{slot}` request on the page sets one; use {want}"
-                            )
-                else:
-                    named = [p for s, p in pairs if s == slot]
-                    bare = [p for s, p in pairs if s is None]
-                    if named and c["path"] not in named:
-                        problems.append(f"the `{slot}` lead-in says POST {named[0]}; the contract path is POST {c['path']}")
-                    elif not named and c["path"] not in bare:
-                        problems.append(f"no lead-in {want} names the path of this request")
                 problems += field_problems(body, c["request"], c["model_alias"])
+                if (c.get("readout") or {}).get("kind") == "systemone-probabilities":
+                    problems += systemone_request_problems(body, c["readout"])
                 problems += _template_messages(c, body)
                 report(line, c["id"], problems)
                 active = (c, body)
-                recent[slot] = active
+                recent[otel_slot(c["slot"])] = active
                 continue
             if active is _UNMATCHED:
                 continue  # the request's finding covers its response

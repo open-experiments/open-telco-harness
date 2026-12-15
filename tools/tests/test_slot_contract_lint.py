@@ -1204,10 +1204,7 @@ def test_alias_map_fails_on_two_slots(monkeypatch):
     monkeypatch.setattr(sc, "load_spec", lambda: spec)
     sc.in_use_by_alias.cache_clear()
     try:
-        import pytest as _pytest
-
-        with _pytest.raises(ValueError, match="otel-llm"):
+        with pytest.raises(ValueError, match="otel-llm"):
             sc.in_use_by_alias()
     finally:
-        monkeypatch.undo()
         sc.in_use_by_alias.cache_clear()
