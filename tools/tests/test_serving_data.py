@@ -252,6 +252,133 @@ def test_sizing_rows_match_variants():
     assert used == set(variants), f"variants in no sizing row: {set(variants) - used}"
 
 
+# ---------- OTel generations: variants and per-setup fallback ----------
+
+GENERATIONS = {"2.5", "2.0", "1.x"}
+DECISION_REASON = "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+NEW_25_VARIANTS = {
+    # id: (role, weights_gb, source, checkpoint)
+    "llm-30b-bf16": ("llm-large", 59.6, "published", "OTel-2.5-LLM-30B"),
+    "llm-30b-fp8": ("llm-large", 33, "operator-made", "OTel-2.5-LLM-30B"),
+    "decision-26b-a4b-bf16": ("decision", 52, "published", "OTel-2.5-Decison-26B-A4B"),
+    "embedding-740m-bf16": ("embedding", 1.5, "published", "OTel-2.5-Embedding-740M"),
+    "reranker-1b-bf16": ("reranker", 2.5, "published", "OTel-2.5-Reranker-1B"),
+}
+EXPECTED_FALLBACK = {
+    "far-edge-xeon6-cpu": {"embedding": "1.x", "reranker": "1.x"},
+    "regional-48": {"decision": "2.0"},
+    "regional-2x48": {"decision": "2.0"},
+}
+
+
+def contract_generation_by_checkpoint() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for c in load("slot-contracts.yaml")["contracts"]:
+        for cp in c["checkpoints"]:
+            assert out.get(cp["id"], c["generation"]) == c["generation"], cp["id"]
+            out[cp["id"]] = c["generation"]
+    return out
+
+
+def test_every_variant_has_its_contract_generation():
+    gens = contract_generation_by_checkpoint()
+    for v in load("slot-variants.yaml")["variants"]:
+        assert v.get("generation") in GENERATIONS, v["id"]
+        assert v["checkpoint"] in gens, (v["id"], v["checkpoint"])
+        assert v["generation"] == gens[v["checkpoint"]], v["id"]
+
+
+def test_otel_25_variants():
+    variants = {v["id"]: v for v in load("slot-variants.yaml")["variants"]}
+    for vid, (role, gb, source, checkpoint) in NEW_25_VARIANTS.items():
+        v = variants[vid]
+        assert (v["role"], v["weights_gb"], v["source"], v["checkpoint"]) == (role, gb, source, checkpoint), vid
+        assert v["generation"] == "2.5" and v["gpu"] is True, vid
+    fp8 = variants["llm-30b-fp8"]
+    assert fp8["red_hat_build"] == RED_HAT_BUILD_PREFIX + "Muse-Glimmer-30B-FP8-block"
+    assert "sizing" in fp8["note"] and "base model" in fp8["note"], fp8["note"]
+
+
+def test_generation_fallback_per_setup():
+    setups = {s["id"]: s for s in load("setups.yaml")["setups"]}
+    assert len(setups) == 6 and "regional-80" not in setups
+    got = {sid: s["generation_fallback"] for sid, s in setups.items() if "generation_fallback" in s}
+    assert got == EXPECTED_FALLBACK
+    for sid in ("regional-96", "core-nvidia", "core-amd"):
+        assert "generation_fallback" not in setups[sid], sid
+    roles_by_gen = {(v["role"], v["generation"]) for v in load("slot-variants.yaml")["variants"]}
+    for sid, fb in got.items():
+        for role, gen in fb.items():
+            assert (role, gen) in roles_by_gen, (sid, role, gen)
+
+
+def test_sizing_rows_name_their_generation():
+    data = load("slot-variants.yaml")
+    gens = {v["id"]: v["generation"] for v in data["variants"]}
+    for row in data["sizing_table"]:
+        named = re.findall(r"\(OTel (2\.5|2\.0|1\.x)\)", row["slot"])
+        assert len(named) == 1, row["slot"]
+        assert {gens[vid] for vid in row["variants"]} == {named[0]}, row["slot"]
+
+
+def test_pool_builds_name_their_generation():
+    variants = {v["id"]: v for v in load("slot-variants.yaml")["variants"]}
+    rows = raw_rows(generated(SERVING.read_text(encoding="utf-8"), "shared-pools"))
+    for row, pool in zip(rows[1:], pools(), strict=True):
+        builds = row[2].split("; ")
+        assert len(builds) == len(pool["variants"]), row[0]
+        for build, vid in zip(builds, pool["variants"], strict=True):
+            assert f"(OTel {variants[vid]['generation']}" in build, (row[0], build)
+    block = generated(SERVING.read_text(encoding="utf-8"), "shared-pools")
+    for pool in pools():
+        if pool.get("note"):
+            assert f"`{pool['id']}`: {pool['note']}" in block, pool["id"]
+
+
+def test_decision_reason_on_48_gb_setups():
+    text = (DATA_DIR / "setups.yaml").read_text(encoding="utf-8")
+    assert text.count(DECISION_REASON) >= 2, "quote the shared reason on each 48 GB setup"
+    assert "regional-80" not in text
+    for name in ("setups.yaml", "pools.yaml", "flags.yaml", "options.yaml", "slot-variants.yaml"):
+        body = (DATA_DIR / name).read_text(encoding="utf-8")
+        assert not re.search(r"48/96 GB|48 and 96 GB", body), name
+
+
+def test_setup_schema_generation_fallback():
+    data = load("setups.yaml")
+    v = validator("serving-setups.schema.json")
+    assert v.is_valid(data)
+    i = next(i for i, s in enumerate(data["setups"]) if s["id"] == "regional-48")
+    for name, fb in {
+        "unknown role": {"llm-huge": "2.0"},
+        "unknown generation": {"decision": "3.0"},
+        "empty": {},
+    }.items():
+        bad = copy.deepcopy(data)
+        bad["setups"][i]["generation_fallback"] = fb
+        assert not v.is_valid(bad), name
+
+
+def test_variant_schema_requires_generation():
+    data = load("slot-variants.yaml")
+    v = validator("serving-slot-variants.schema.json")
+    bad = copy.deepcopy(data)
+    bad["variants"][0].pop("generation")
+    assert not v.is_valid(bad)
+    bad = copy.deepcopy(data)
+    bad["variants"][0]["generation"] = "3.0"
+    assert not v.is_valid(bad)
+
+
+def test_regional_decision_pool_by_generation():
+    pool = next(p for p in load("pools.yaml")["pools"] if p["id"] == "regional-decision")
+    assert set(pool["variants"]) == {"decision-26b-a4b-bf16", "decision-26b-a4b-w4a16"}
+    assert DECISION_REASON in pool["note"]
+    assert "96 GB" in pool["note"] and "48 GB" in pool["note"]
+    bands = load("pools.yaml")["admission"]
+    assert "re-indexing" in next(b for b in bands if b["priority"] == "lowest")["traffic"]
+
+
 def test_flag_blocks_have_why():
     for block in load("flags.yaml")["per_slot"]:
         for line in block["lines"]:

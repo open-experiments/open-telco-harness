@@ -5,13 +5,14 @@
 # variants are ids from slot-variants.yaml; the table quotes weights only from
 # its sizing_table rows. When a page's placement changes, add or remove pools
 # here to match (the drift tests in tools/tests/test_serving_data.py fail
-# until you do).
+# until you do). A pool lists the builds of each OTel generation its setups
+# run; a note says which setup runs which, and renders under the table.
 
 pools:
   - id: regional-llm-large
     tier: regional
     role: llm-large
-    variants: [llm-31b-fp8]
+    variants: [llm-30b-fp8, llm-31b-fp8]
   - id: regional-llm-small
     tier: regional
     role: llm-small
@@ -19,7 +20,8 @@ pools:
   - id: regional-decision
     tier: regional
     role: decision
-    variants: [decision-26b-a4b-w4a16]
+    variants: [decision-26b-a4b-bf16, decision-26b-a4b-w4a16]
+    note: "Decision 2.5 in bf16 on the 96 GB regional setup; Decision 2.0 W4A16 on the 48 GB setups. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
   - id: regional-safety
     tier: regional
     role: safety
@@ -31,15 +33,15 @@ pools:
   - id: regional-embedding
     tier: regional
     role: embedding
-    variants: [embedding-0.6b-bf16, embedding-8b-bf16]
+    variants: [embedding-740m-bf16, embedding-0.6b-bf16, embedding-8b-bf16]
   - id: regional-reranker
     tier: regional
     role: reranker
-    variants: [reranker-0.6b-bf16, reranker-4b-bf16]
+    variants: [reranker-1b-bf16, reranker-0.6b-bf16, reranker-4b-bf16]
   - id: core-llm-large
     tier: core
     role: llm-large
-    variants: [llm-31b-bf16, llm-31b-fp8]
+    variants: [llm-30b-bf16, llm-30b-fp8, llm-31b-bf16, llm-31b-fp8]
   - id: core-classification
     tier: core
     role: classification

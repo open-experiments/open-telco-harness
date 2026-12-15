@@ -296,10 +296,11 @@ def pool_use_cases(pool: dict, catalog: Path | None = None) -> list[str]:
 
 
 def pools_table(data_dir: Path = DATA_DIR, catalog: Path | None = None) -> str:
-    """The "Shared model pools" table, one row per pool in pools.yaml order.
+    """The "Shared model pools" table, one row per pool in pools.yaml order, then
+    one line per pool note.
 
-    Weights come only from slot-variants.yaml sizing rows; use cases come from the
-    placement front matter of front-page pages.
+    Each build names its OTel generation. Weights come only from slot-variants.yaml
+    sizing rows; use cases come from the placement front matter of front-page pages.
     """
     slot_data = _load(data_dir, "slot-variants.yaml")
     variants = {v["id"]: v for v in slot_data["variants"]}
@@ -316,9 +317,8 @@ def pools_table(data_dir: Path = DATA_DIR, catalog: Path | None = None) -> str:
                     f"render_serving: pool {pool['id']!r} is {pool['role']} but variant {vid!r} is {v['role']}"
                 )
             build = f"{ROLE_WORDS[v['role']]} {v['size_label']} {PRECISION_WORDS[v['precision']]}"
-            if v["source"] == "operator-made":
-                build += " (operator-made)"
-            builds.append(build)
+            made = ", operator-made" if v["source"] == "operator-made" else ""
+            builds.append(f"{build} (OTel {v['generation']}{made})")
         sizing = [r for r in slot_data["sizing_table"] if set(r["variants"]) & set(pool["variants"])]
         if not sizing:
             raise SystemExit(
@@ -339,7 +339,8 @@ def pools_table(data_dir: Path = DATA_DIR, catalog: Path | None = None) -> str:
                 ", ".join(links) or NO_USE_CASES,
             ]
         )
-    return _table(POOL_COLUMNS, rows)
+    notes = [f"{_code(p['id'])}: {p['note']}" for p in _load(data_dir, "pools.yaml")["pools"] if p.get("note")]
+    return "\n\n".join([_table(POOL_COLUMNS, rows), *notes])
 
 
 ADMISSION_COLUMNS = ("Traffic", "Priority", "How the pool enforces it")

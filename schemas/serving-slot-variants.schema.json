@@ -23,6 +23,7 @@
       "type": "string",
       "enum": ["llm-large", "llm-small", "decision", "safety", "classification", "embedding", "reranker"]
     },
+    "generation": { "type": "string", "enum": ["2.5", "2.0", "1.x"] },
     "url_or_null": {
       "anyOf": [
         { "type": "string", "pattern": "^https://" },
@@ -32,10 +33,14 @@
     "variant": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "role", "size_label", "precision", "weights_gb", "gpu", "source", "checkpoint", "model_card", "red_hat_build", "note"],
+      "required": ["id", "role", "generation", "size_label", "precision", "weights_gb", "gpu", "source", "checkpoint", "model_card", "red_hat_build", "note"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$" },
         "role": { "$ref": "#/$defs/role" },
+        "generation": {
+          "$ref": "#/$defs/generation",
+          "description": "The OTel generation of the checkpoint; equals the generation of the slot contract that names it."
+        },
         "size_label": { "type": "string", "minLength": 1 },
         "precision": { "type": "string", "enum": ["bf16", "fp32", "fp8", "w4a16"] },
         "weights_gb": { "type": "number", "exclusiveMinimum": 0 },

@@ -87,7 +87,14 @@
             "registry.redhat.io/rhaii/vllm-cpu-rhel9"
           ]
         },
-        "ampere_note": { "type": "boolean" }
+        "ampere_note": { "type": "boolean" },
+        "generation_fallback": {
+          "description": "Roles this setup runs at an older OTel generation, because it cannot run the newer model (role -> generation). A role not listed runs the generation the page declares.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "serving-slot-variants.schema.json#/$defs/role" },
+          "additionalProperties": { "type": "string", "enum": ["2.0", "1.x"] }
+        }
       },
       "oneOf": [
         { "properties": { "accelerators": { "type": "object" } }, "not": { "required": ["cpu"] } },

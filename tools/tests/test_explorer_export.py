@@ -386,6 +386,8 @@ def test_fit_message_never_suggests_applied_fp8(data):
                 and v["precision"] == "fp8"
                 and v["gpu"]
                 and v["id"] != chosen[s["role"]]
+                # A role can have one FP8 build per OTel generation; only a smaller one helps.
+                and v["weights_gb"] < VARIANT_BY_ID[chosen[s["role"]]]["weights_gb"]
                 for s in f["slots"]
                 for v in VARIANTS
             )

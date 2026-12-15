@@ -5,11 +5,38 @@
 # about 2 bytes per parameter in bf16 and about 1 byte in FP8 for Safety,
 # Classification, and the small LLM. No OTel FP8 build is published: every FP8
 # variant is operator-made. fit_reference marks the one llm-small variant the
-# explorer's fit estimate sizes the small LLM from.
+# explorer's fit estimate sizes the small LLM from. generation is the OTel
+# generation of the checkpoint, the same as the slot contract that names it,
+# and each sizing row names it in brackets.
 
 variants:
+  - id: llm-30b-bf16
+    role: llm-large
+    generation: "2.5"
+    size_label: "30B"
+    precision: bf16
+    weights_gb: 59.6
+    gpu: true
+    source: published
+    checkpoint: "OTel-2.5-LLM-30B"
+    model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B"
+    red_hat_build: null
+    note: "The card serves it across two 80 GB GPUs in tensor parallel."
+  - id: llm-30b-fp8
+    role: llm-large
+    generation: "2.5"
+    size_label: "30B"
+    precision: fp8
+    weights_gb: 33
+    gpu: true
+    source: operator-made
+    checkpoint: "OTel-2.5-LLM-30B"
+    model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B"
+    red_hat_build: "https://huggingface.co/RedHatAI/Muse-Glimmer-30B-FP8-block"
+    note: "The operator builds FP8 W8A8 from the OTel checkpoint. The weights figure comes from the base model's FP8 build, linked as red_hat_build, which is a sizing reference and not an OTel checkpoint."
   - id: llm-31b-bf16
     role: llm-large
+    generation: "2.0"
     size_label: "31B"
     precision: bf16
     weights_gb: 62.6
@@ -21,6 +48,7 @@ variants:
     note: null
   - id: llm-31b-fp8
     role: llm-large
+    generation: "2.0"
     size_label: "31B"
     precision: fp8
     weights_gb: 33
@@ -32,6 +60,7 @@ variants:
     note: "The operator builds FP8 W8A8 from the OTel checkpoint. The weights figure comes from the FP8 build of the base model, linked as red_hat_build."
   - id: llm-small-4b-bf16
     role: llm-small
+    generation: "1.x"
     size_label: "4B"
     precision: bf16
     weights_gb: 8
@@ -44,6 +73,7 @@ variants:
     fit_reference: true
   - id: llm-small-4b-fp8
     role: llm-small
+    generation: "1.x"
     size_label: "4B"
     precision: fp8
     weights_gb: 4
@@ -53,8 +83,21 @@ variants:
     model_card: "https://huggingface.co/farbodtavakkoli/OTel-LLM-4B-IT"
     red_hat_build: null
     note: "The operator builds FP8 from the OTel checkpoint; sized at about 1 byte per parameter."
+  - id: decision-26b-a4b-bf16
+    role: decision
+    generation: "2.5"
+    size_label: "26B-A4B"
+    precision: bf16
+    weights_gb: 52
+    gpu: true
+    source: published
+    checkpoint: "OTel-2.5-Decison-26B-A4B"
+    model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B"
+    red_hat_build: null
+    note: "Ships in bf16 and runs on one GPU; it cannot be split across GPUs. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
   - id: decision-26b-a4b-w4a16
     role: decision
+    generation: "2.0"
     size_label: "26B-A4B"
     precision: w4a16
     weights_gb: 17
@@ -66,6 +109,7 @@ variants:
     note: "Ships only as W4A16."
   - id: safety-12b-bf16
     role: safety
+    generation: "1.x"
     size_label: "12B"
     precision: bf16
     weights_gb: 24
@@ -77,6 +121,7 @@ variants:
     note: "Sized at about 2 bytes per parameter."
   - id: safety-8.3b-bf16
     role: safety
+    generation: "1.x"
     size_label: "8.3B"
     precision: bf16
     weights_gb: 17
@@ -88,6 +133,7 @@ variants:
     note: "The card states 8.3B parameters; sized at about 2 bytes per parameter."
   - id: safety-8.3b-fp8
     role: safety
+    generation: "1.x"
     size_label: "8.3B"
     precision: fp8
     weights_gb: 8.5
@@ -99,6 +145,7 @@ variants:
     note: "The operator builds FP8 from the OTel checkpoint; sized at about 1 byte per parameter."
   - id: classification-8.3b-bf16
     role: classification
+    generation: "1.x"
     size_label: "8.3B"
     precision: bf16
     weights_gb: 17
@@ -110,6 +157,7 @@ variants:
     note: "Sized at about 2 bytes per parameter."
   - id: classification-8.3b-fp8
     role: classification
+    generation: "1.x"
     size_label: "8.3B"
     precision: fp8
     weights_gb: 8.5
@@ -119,8 +167,21 @@ variants:
     model_card: "https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification"
     red_hat_build: null
     note: "The operator builds FP8 from the OTel checkpoint; sized at about 1 byte per parameter."
+  - id: embedding-740m-bf16
+    role: embedding
+    generation: "2.5"
+    size_label: "740M"
+    precision: bf16
+    weights_gb: 1.5
+    gpu: true
+    source: published
+    checkpoint: "OTel-2.5-Embedding-740M"
+    model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M"
+    red_hat_build: null
+    note: "Serve it in bf16 on a GPU, never fp16. Moving from a 1.x embedding model forces a full re-index."
   - id: embedding-0.6b-bf16
     role: embedding
+    generation: "1.x"
     size_label: "0.6B"
     precision: bf16
     weights_gb: 1.2
@@ -132,6 +193,7 @@ variants:
     note: "Changing the embedding model forces a full re-index."
   - id: embedding-8b-bf16
     role: embedding
+    generation: "1.x"
     size_label: "8B"
     precision: bf16
     weights_gb: 16
@@ -141,8 +203,21 @@ variants:
     model_card: "https://huggingface.co/farbodtavakkoli/OTel-Embedding-8B"
     red_hat_build: null
     note: "Changing the embedding model forces a full re-index."
+  - id: reranker-1b-bf16
+    role: reranker
+    generation: "2.5"
+    size_label: "1B"
+    precision: bf16
+    weights_gb: 2.5
+    gpu: true
+    source: published
+    checkpoint: "OTel-2.5-Reranker-1B"
+    model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B"
+    red_hat_build: null
+    note: "Its model code ships in the repository, so vLLM loads it with --trust-remote-code at a pinned revision."
   - id: reranker-0.6b-bf16
     role: reranker
+    generation: "1.x"
     size_label: "0.6B"
     precision: bf16
     weights_gb: 1.2
@@ -154,6 +229,7 @@ variants:
     note: "A Qwen3 LLM fine-tune with a one-label head, not Qwen3-Reranker."
   - id: reranker-4b-bf16
     role: reranker
+    generation: "1.x"
     size_label: "4B"
     precision: bf16
     weights_gb: 8
@@ -165,6 +241,7 @@ variants:
     note: "A Qwen3 LLM fine-tune with a one-label head, not Qwen3-Reranker."
   - id: embedding-small-cpu
     role: embedding
+    generation: "1.x"
     size_label: "up to 335M"
     precision: bf16
     weights_gb: 1.5
@@ -176,47 +253,67 @@ variants:
     note: "Upper bound for the 22M to 335M OTel-Embedding models, which run on CPU in bf16 or fp32."
 
 sizing_table:
-  - slot: "LLM 31B"
+  - slot: "LLM 30B (OTel 2.5)"
+    precision: "bf16"
+    weights: "about 59.6 GB"
+    hardware_class: "Single large GPU with about 141 GB or more, or a Multi-GPU core node with two GPUs of about 80 GB in tensor parallel"
+    variants: [llm-30b-bf16]
+  - slot: "LLM 30B (OTel 2.5), operator-made build"
+    precision: "FP8 W8A8"
+    weights: "about 33 GB"
+    hardware_class: "Single large GPU (about 80 GB or more); Small edge GPU at the 48 GB end, with less room for KV cache"
+    variants: [llm-30b-fp8]
+  - slot: "LLM 31B (OTel 2.0)"
     precision: "bf16"
     weights: "about 62.6 GB"
     hardware_class: "Single large GPU with about 141 GB or more, or a Multi-GPU core node with two GPUs of about 80 GB in tensor parallel"
     variants: [llm-31b-bf16]
-  - slot: "LLM 31B, operator-made build"
+  - slot: "LLM 31B (OTel 2.0), operator-made build"
     precision: "FP8 W8A8"
     weights: "about 33 GB"
     hardware_class: "Single large GPU (about 80 GB or more); Small edge GPU at the 48 GB end, with less room for KV cache"
     variants: [llm-31b-fp8]
-  - slot: "Small LLM 4B"
+  - slot: "Small LLM 4B (OTel 1.x)"
     precision: "bf16 or FP8"
     weights: "about 8 GB in bf16, about 4 GB in FP8"
     hardware_class: "Small edge GPU, or a slice of a Single large GPU"
     variants: [llm-small-4b-bf16, llm-small-4b-fp8]
-  - slot: "Decision 26B-A4B"
+  - slot: "Decision 26B-A4B (OTel 2.5)"
+    precision: "bf16"
+    weights: "about 52 GB"
+    hardware_class: "Single large GPU (about 80 GB or more), or the 96 GB regional GPU; it cannot be split across GPUs"
+    variants: [decision-26b-a4b-bf16]
+  - slot: "Decision 26B-A4B (OTel 2.0)"
     precision: "W4A16"
     weights: "about 17 GB"
     hardware_class: "Small edge GPU (about 24 to 48 GB), tight at 24 GB; Single large GPU for high concurrency"
     variants: [decision-26b-a4b-w4a16]
-  - slot: "Safety 12B"
+  - slot: "Safety 12B (OTel 1.x)"
     precision: "bf16"
     weights: "about 24 GB"
     hardware_class: "Small edge GPU at the 48 GB end, or Single large GPU"
     variants: [safety-12b-bf16]
-  - slot: "Safety 8.3B"
+  - slot: "Safety 8.3B (OTel 1.x)"
     precision: "bf16 or FP8"
     weights: "about 17 GB in bf16, about 8.5 GB in FP8"
     hardware_class: "Small edge GPU (about 24 to 48 GB)"
     variants: [safety-8.3b-bf16, safety-8.3b-fp8]
-  - slot: "Classification 8.3B"
+  - slot: "Classification 8.3B (OTel 1.x)"
     precision: "bf16 or FP8"
     weights: "about 17 GB in bf16, about 8.5 GB in FP8"
     hardware_class: "Small edge GPU (about 24 to 48 GB)"
     variants: [classification-8.3b-bf16, classification-8.3b-fp8]
-  - slot: "Embedding and Reranker, 0.6B to 8B"
+  - slot: "Embedding 740M and Reranker 1B (OTel 2.5)"
+    precision: "bf16"
+    weights: "about 1.5 to 2.5 GB"
+    hardware_class: "Small edge GPU, or a slice of a Single large GPU; GPU only"
+    variants: [embedding-740m-bf16, reranker-1b-bf16]
+  - slot: "Embedding and Reranker, 0.6B to 8B (OTel 1.x)"
     precision: "bf16"
     weights: "about 1.2 to 16 GB"
     hardware_class: "Small edge GPU, or a slice of a Single large GPU"
     variants: [embedding-0.6b-bf16, embedding-8b-bf16, reranker-0.6b-bf16, reranker-4b-bf16]
-  - slot: "Small Embedding models up to 335M"
+  - slot: "Small Embedding models up to 335M (OTel 1.x)"
     precision: "bf16 or fp32"
     weights: "under 1.5 GB"
     hardware_class: "CPU"

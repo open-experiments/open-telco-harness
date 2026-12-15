@@ -6,6 +6,9 @@
 # A CPU-only setup (accelerators: null, plus a cpu block) has no GPU and no fit
 # bar: it is sized against the named memory parameter, which has no default,
 # and the explorer gives it one state, because batch work does not change it.
+# The per-setup fallback map lists the roles a setup runs at an older OTel generation
+# because it cannot run the newer model; every other role runs the generation
+# the page declares. A setup without it runs every slot's newest model.
 
 default:
   setup: regional-96
@@ -29,6 +32,12 @@ setups:
       cpu_architecture: x86_64
     engine_image: "registry.redhat.io/rhaii/vllm-cpu-rhel9"
     ampere_note: false
+    # vLLM lists no CPU support for the 2.5 embedding or reranker, so this
+    # setup keeps their 1.x models: a setup that cannot run a 2.5 model keeps
+    # the slot's 1.x model. Decision is not a CPU-setup role.
+    generation_fallback:
+      embedding: "1.x"
+      reranker: "1.x"
   - id: regional-48
     label: "Regional site, one 48 GB GPU (Ada or newer)"
     tier: regional
@@ -43,6 +52,9 @@ setups:
       cpu_architecture: x86_64
     engine_image: "registry.redhat.io/rhaii/vllm-cuda-rhel9"
     ampere_note: true
+    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+    generation_fallback:
+      decision: "2.0"
   - id: regional-96
     label: "Regional site, one 96 GB GPU"
     tier: regional
@@ -71,6 +83,9 @@ setups:
       cpu_architecture: x86_64
     engine_image: "registry.redhat.io/rhaii/vllm-cuda-rhel9"
     ampere_note: true
+    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+    generation_fallback:
+      decision: "2.0"
   - id: core-nvidia
     label: "Core pool, NVIDIA H200 or B200"
     tier: core
