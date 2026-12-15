@@ -970,3 +970,244 @@ def test_pages_count():
     assert len(CATALOG_PAGES) == EXPECTED_PAGES
     requests = sum(_model_call_kinds(_real_doc(p)).count("request") for p in CATALOG_PAGES)
     assert requests == EXPECTED_REQUESTS
+
+
+# ---- decision@2.5: model-less /v1/systemone requests ---------------------------
+
+GATE_LABELS = ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
+
+
+def systemone_request(**over):
+    body = {
+        "state": {
+            "evidence": {"classification": "nf-instance-not-ready"},
+            "proposed_step": {"capability": "core.nf_instance_restart", "risk_class": "write_low"},
+        },
+        "questions": {
+            "gate": {
+                "type": "choice",
+                "instructions": "Which gate label fits the proposed step, given the evidence?",
+                "criteria": {label: None for label in GATE_LABELS},
+            }
+        },
+    }
+    body.update(over)
+    return body
+
+
+def systemone_response(probs=None, choice="ACT", confidence=0.575, **answer_over):
+    answer = {
+        "type": "choice",
+        "choice": choice,
+        "probabilities": probs or {"LOOK": 0.02, "NOTIFY": 0.03, "REVIEW": 0.26, "ACT": 0.66, "STOP": 0.03},
+        "confidence": confidence,
+    }
+    answer.update(answer_over)
+    return {
+        "model": "otel-decision",
+        "answers": {"gate": answer},
+        "usage": {"input_tokens": 412, "output_tokens": 1},
+        "latency_ms": 91.4,
+    }
+
+
+def systemone(request=None, response=None):
+    return readout("decision@2.5", request or systemone_request(), response or systemone_response())
+
+
+def systemone_steps(request=None, response=None, lead="`decision`: `POST /v1/systemone`, with the gate question."):
+    return step(1, lead, request or systemone_request(), response or systemone_response())
+
+
+def test_kind_systemone_request_without_model():
+    assert sc._kind(systemone_request()) == "request"
+    assert sc._kind({"questions": {"gate": {}}}) == "request"
+    assert sc._kind(systemone_response()) == "response"
+
+
+def test_accepts_systemone_request_fields():
+    c = sc.contract("decision@2.5")
+    assert sc.field_problems(systemone_request(), c["request"], model_alias=None) == []
+    assert sc.field_problems(systemone_request(state=""), c["request"], model_alias=None) == []
+
+
+def test_bite_systemone_request_with_model_unit():
+    c = sc.contract("decision@2.5")
+    problems = sc.field_problems(systemone_request(model="otel-decision"), c["request"], model_alias=None)
+    assert problems == ["unknown field model"], problems
+
+
+def test_accepts_systemone_readout():
+    assert systemone() == []
+
+
+def test_accepts_systemone_tie_to_first():
+    probs = {"LOOK": 0.1, "NOTIFY": 0.1, "REVIEW": 0.4, "ACT": 0.4, "STOP": 0.0}
+    assert systemone(response=systemone_response(probs, "REVIEW", 0.25)) == []
+
+
+def test_bite_systemone_criteria_keys():
+    req = systemone_request()
+    req["questions"]["gate"]["criteria"] = {"LOOK": None, "ACT": None, "STOP": None}
+    problems = sc.systemone_request_problems(req, sc.contract("decision@2.5")["readout"])
+    assert any("criteria" in p and "NOTIFY" in p for p in problems), problems
+
+
+def test_bite_systemone_question_key_and_count():
+    readout_rule = sc.contract("decision@2.5")["readout"]
+    q = systemone_request()["questions"]["gate"]
+    problems = sc.systemone_request_problems(systemone_request(questions={"verdict": q}), readout_rule)
+    assert any("gate" in p for p in problems), problems
+    problems = sc.systemone_request_problems(systemone_request(questions={"gate": q, "other": q}), readout_rule)
+    assert any("exactly one question" in p for p in problems), problems
+
+
+def test_bite_systemone_question_shape():
+    readout_rule = sc.contract("decision@2.5")["readout"]
+    req = systemone_request()
+    req["questions"]["gate"]["type"] = "score"
+    del req["questions"]["gate"]["instructions"]
+    problems = sc.systemone_request_problems(req, readout_rule)
+    assert any("type" in p and "choice" in p for p in problems), problems
+    assert any("instructions" in p for p in problems), problems
+
+
+def test_bite_systemone_missing_answer():
+    resp = systemone_response()
+    resp["answers"] = {"verdict": resp["answers"]["gate"]}
+    problems = systemone(response=resp)
+    assert any("answers.gate" in p and "missing" in p for p in problems), problems
+
+
+def test_bite_systemone_answer_type():
+    problems = systemone(response=systemone_response(type="score"))
+    assert any("type" in p for p in problems), problems
+
+
+def test_bite_systemone_probability_keys():
+    probs = {"LOOK": 0.02, "NOTIFY": 0.03, "REVIEW": 0.26, "ACT": 0.69}
+    problems = systemone(response=systemone_response(probs, "ACT", 0.5867))
+    assert any("probabilities" in p and "STOP" in p for p in problems), problems
+
+
+def test_bite_systemone_probability_range():
+    probs = {"LOOK": -0.02, "NOTIFY": 0.07, "REVIEW": 0.26, "ACT": 0.66, "STOP": 0.03}
+    problems = systemone(response=systemone_response(probs))
+    assert any("between 0 and 1" in p for p in problems), problems
+
+
+def test_bite_systemone_sum_off():
+    probs = {"LOOK": 0.12, "NOTIFY": 0.03, "REVIEW": 0.26, "ACT": 0.66, "STOP": 0.03}
+    problems = systemone(response=systemone_response(probs))
+    assert any("sum" in p for p in problems), problems
+
+
+def test_bite_systemone_choice_not_argmax():
+    problems = systemone(response=systemone_response(choice="REVIEW"))
+    assert any("choice" in p and "REVIEW" in p for p in problems), problems
+
+
+def test_bite_systemone_confidence_mismatch():
+    problems = systemone(response=systemone_response(confidence=0.66))
+    assert any("confidence" in p and "0.575" in p for p in problems), problems
+
+
+def test_systemone_one_finding_per_violation():
+    probs = {"LOOK": 0.12, "NOTIFY": 0.03, "REVIEW": 0.26, "ACT": 0.66, "STOP": 0.03}
+    problems = systemone(response=systemone_response(probs, "REVIEW", 0.9))
+    assert len(problems) == 3, problems
+
+
+def test_accepts_systemone_page(tmp_path):
+    findings = run(tmp_path, uc_page(systemone_steps(), ["decision"], generations={"decision": "2.5"}))
+    assert findings == [], findings
+
+
+def test_accepts_systemone_page_mixed_estate(tmp_path):
+    call = systemone_steps() + step(2, "`llm`: `POST /v1/chat/completions`, with the alarm.", LLM_REQUEST, chat_response())
+    gens = {"decision": "2.5", "llm-large": "2.5"}
+    assert run(tmp_path, uc_page(call, ["decision", "llm-large"], generations=gens)) == []
+
+
+def test_bite_systemone_on_decision_20_page(tmp_path):
+    findings = run(tmp_path, uc_page(systemone_steps(), ["decision"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "generation" in findings[0].message and "decision@2.0" in findings[0].message
+
+
+def test_bite_systemone_with_model_on_page(tmp_path):
+    call = systemone_steps(request=systemone_request(model="otel-decision"))
+    findings = run(tmp_path, uc_page(call, ["decision"], generations={"decision": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "unknown field model" in findings[0].message
+
+
+def test_bite_systemone_wrong_path_on_page(tmp_path):
+    call = systemone_steps(lead="`decision`: `POST /v1/chat/completions`, with the gate question.")
+    findings = run(tmp_path, uc_page(call, ["decision"], generations={"decision": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "/v1/systemone" in findings[0].message
+
+
+def test_bite_systemone_without_lead_in(tmp_path):
+    call = step(1, "Ask the gate question.", systemone_request(), systemone_response())
+    findings = run(tmp_path, uc_page(call, ["decision"], generations={"decision": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "lead-in" in findings[0].message
+
+
+def test_bite_systemone_readout_on_page(tmp_path):
+    call = systemone_steps(response=systemone_response(confidence=0.9))
+    findings = run(tmp_path, uc_page(call, ["decision"], generations={"decision": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "confidence" in findings[0].message
+
+
+def test_bite_decision_20_request_on_25_page(tmp_path):
+    findings = run(tmp_path, uc_page(decision_steps(), ["decision"], generations={"decision": "2.5"}))
+    assert found(findings, "DA006"), findings
+
+
+# ---- minimum rules and aliases ------------------------------------------------
+
+
+def safety_request(max_tokens):
+    body = {"model": "otel-safety", "temperature": 0, "prompt": SAFETY_PROMPT}
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+    return body
+
+
+def test_minimum_rule_safety_max_tokens():
+    assert fields(safety_request(64), "safety@1.x") == []
+    assert fields(safety_request(256), "safety@1.x") == []
+    problems = fields(safety_request(32), "safety@1.x")
+    assert problems == ["max_tokens must be at least 64, not 32"], problems
+    assert any("max_tokens" in p for p in fields(safety_request(None), "safety@1.x"))
+    assert any("max_tokens" in p for p in fields(safety_request("64"), "safety@1.x"))
+    assert fields(safety_request("<the token budget>"), "safety@1.x") == []
+
+
+def test_alias_map_is_per_slot():
+    sc.in_use_by_alias.cache_clear()
+    aliases = sc.in_use_by_alias()
+    assert aliases["otel-llm"] == "llm-large"
+    assert aliases["otel-decision"] == "decision"
+    assert aliases["otel-embedding"] == "embedding"
+    assert None not in aliases
+
+
+def test_alias_map_fails_on_two_slots(monkeypatch):
+    spec = copy.deepcopy(sc.load_spec())
+    target = next(c for c in spec["contracts"] if c["id"] == "llm-small@1.x")
+    target["model_alias"] = "otel-llm"
+    monkeypatch.setattr(sc, "load_spec", lambda: spec)
+    sc.in_use_by_alias.cache_clear()
+    try:
+        import pytest as _pytest
+
+        with _pytest.raises(ValueError, match="otel-llm"):
+            sc.in_use_by_alias()
+    finally:
+        monkeypatch.undo()
+        sc.in_use_by_alias.cache_clear()
