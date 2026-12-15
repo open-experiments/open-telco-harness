@@ -11,9 +11,13 @@ DA001: the section's H3s are exactly SUBHEADINGS, in order, with one optional
        and approvals are optional there. The idea set is a minimum, not a
        ceiling, and recipes and entries still need the full set.
 DA002: Model call names the endpoint of every slot in otel_slots and holds a
-       ```json example.
+       ```json example. The endpoint follows the slot's declared generation in
+       `slot_generations`: decision 2.5 needs /v1/systemone; decision 2.0
+       needs chat completions and top_logprobs.
 DA003: the section names a call, flag, or image tag the blueprints never use,
-       or the section (or one of its H3s) is a stub.
+       or the section (or one of its H3s) is a stub. /v1/systemone is allowed
+       only on a page that declares decision 2.5, and a Model call example on
+       such a page never carries top_logprobs.
 DA004: a write-capable page (autonomy ceiling recommend-with-approval or
        act-within-policy) has the "Concurrency and approvals" H3, and its first
        table is `| Control | On this page |` with the five fixed controls as its
@@ -91,6 +95,13 @@ SLOT_ENDPOINTS = {
     "llm": [_CHAT],
     "safety": [("/v1/completions", re.compile(r"(?<!/chat)/v1/completions\b"))],
 }
+
+# Slot generation -> endpoints, for slots whose endpoint changes by generation.
+_SYSTEMONE = ("/v1/systemone", re.compile(r"/v1/systemone\b"))
+GENERATION_ENDPOINTS = {("decision", "2.5"): [_SYSTEMONE]}
+# Tokens allowed only when the page declares this slot generation.
+ALLOWED_BY_GENERATION = {"/v1/systemone": ("decision", "2.5")}
+_TOP_LOGPROBS = re.compile(r"\btop_logprobs\b")
 
 # Token shown in the message -> pattern searched in the whole section.
 FORBIDDEN = {
@@ -235,6 +246,20 @@ def _calls_findings(doc, ctx, subs) -> list[Finding]:
     return [Finding(doc.path, line, 1, "error", "DA005", text)]
 
 
+def _generation(fm, slot: str) -> str | None:
+    """The declared generation of the role that runs `slot` (llm roles map to llm), or None."""
+    gens = fm.get("slot_generations")
+    if not isinstance(gens, dict):
+        return None
+    role = slot if slot != "llm" else None
+    value = gens.get(role) if role else None
+    return value if isinstance(value, str) else None
+
+
+def _endpoints(fm, slot: str) -> list:
+    return GENERATION_ENDPOINTS.get((slot, _generation(fm, slot)), SLOT_ENDPOINTS.get(slot, []))
+
+
 def _endpoint_findings(doc, subs) -> list[Finding]:
     call = next(((line, body) for t, line, body in subs if t == MODEL_CALL), None)
     if call is None:
@@ -245,7 +270,7 @@ def _endpoint_findings(doc, subs) -> list[Finding]:
     for slot in slots if isinstance(slots, list) else []:
         if not isinstance(slot, str):
             continue
-        for label, pat in SLOT_ENDPOINTS.get(slot, []):
+        for label, pat in _endpoints(doc.front_matter, slot):
             if not pat.search(body):
                 out.append(
                     Finding(
@@ -266,7 +291,11 @@ def _endpoint_findings(doc, subs) -> list[Finding]:
 def _forbidden_findings(doc, sec, marker, subs) -> list[Finding]:
     out = []
     text = sec.body_text
+    fm = doc.front_matter
     for token, pat in FORBIDDEN.items():
+        allowed = ALLOWED_BY_GENERATION.get(token)
+        if allowed and _generation(fm, allowed[0]) == allowed[1]:
+            continue
         m = pat.search(text)
         if m:
             line = sec.body_line + text.count("\n", 0, m.start())
@@ -274,6 +303,16 @@ def _forbidden_findings(doc, sec, marker, subs) -> list[Finding]:
                 Finding(
                     doc.path, line, 1, "error", "DA003",
                     f"'{SECTION}' names '{token}', which the blueprints never use; remove it",
+                )
+            )
+    if _generation(fm, "decision") == "2.5":
+        call = next(((line, body) for t, line, body in subs if t == MODEL_CALL), None)
+        if call and any(_TOP_LOGPROBS.search(m.group(0)) for m in _FENCE_BLOCK.finditer(call[1])):
+            out.append(
+                Finding(
+                    doc.path, call[0], 1, "error", "DA003",
+                    "a Model call example carries top_logprobs, but the page declares decision 2.5, "
+                    "which reads probabilities from /v1/systemone; remove it",
                 )
             )
     if marker:

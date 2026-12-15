@@ -41,7 +41,7 @@ Page budget: 1800 prose words (about 4 pages at 450 words per page). Tables don'
 
 ### Use-case blueprint
 
-Page budget: 1350 prose words for a recipe (about 3 pages), 850 prose words for an entry (about 2 pages). Front-matter `depth` picks the budget. Every use-case page may add 250 prose words for *Data path and build*, and an idea page may add 150 prose words for its idea block.
+Page budget: 1390 prose words for a recipe (about 3 pages), 890 prose words for an entry (about 2 pages). Front-matter `depth` picks the budget. Every use-case page may add 310 prose words for *Data path and build*, and an idea page may add 150 prose words for its idea block. The budgets rose in December 2026 to fit the OTel 2.5 notes and one more example step per page without cutting text.
 
 | # | Section | Budget |
 |---|---|---|

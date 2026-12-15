@@ -5,7 +5,7 @@ title: "<Use case in plain words>"
 doc_status: "draft"  # draft | review | done
 domain: "network-operations"  # standards-knowledge | network-software | network-operations | agentic-operations | business-assurance | security | research (demo is reserved for test fixtures)
 flagship: false  # a catalog entry is never a flagship
-depth: "entry"  # entry = the short page (Page budget: 850 prose words, plus 250 for Data path and build); every section filled, no stubs
+depth: "entry"  # entry = the short page (Page budget: 890 prose words, plus 310 for Data path and build); every section filled, no stubs
 adaptation:  # required; how far up the adaptation ladder (PB-03) and what the operator brings (PB-11); bplint AD001 checks it against otel_slots
   rung: "skills"  # retrieval (needs embedding) | skills (no embedding) | retrieval-and-skills (needs embedding); these three change no model | head-retrain (Classification slot) | lora-if-gap (head retrain plus LoRA only if a measured gap remains)
   expertise: ["golden-set", "tool-contracts"]  # taxonomy (iff classification) | golden-set (always) | gate-labels (iff decision) | tool-contracts (iff a tool-contract item) | corpus (iff embedding)
@@ -42,7 +42,7 @@ placement:  # required; list all three tiers; runs lists roles: llm-small | llm-
   core: {runs: [], note: "<Why this tier runs nothing, in 15 words or fewer>"}
 ---
 
-<!-- Catalog-entry template. Page budget: 850 prose words, plus 250 for Data path and build.
+<!-- Catalog-entry template. Page budget: 890 prose words, plus 310 for Data path and build.
      An entry fills every section and stubs none. It is shorter than a recipe: fewer steps, one worked example, and a short verification table.
      A Mermaid flowchart in How it works is optional; an entry carries at most one.
      Writing rules: framework/style-guide.md. Name each component by its role and the Red Hat product used. Write no product support status.

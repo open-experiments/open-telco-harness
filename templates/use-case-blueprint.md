@@ -5,7 +5,7 @@ title: "<Use case in plain words>"
 doc_status: "draft"  # draft | review | done
 domain: "network-operations"  # standards-knowledge | network-software | network-operations | agentic-operations | business-assurance | security | research (demo is reserved for test fixtures)
 flagship: true  # false = catalog entry
-depth: "recipe"  # recipe = the full page (1350 prose words, plus 250 for Data path and build; no stubs); a flagship is always a recipe
+depth: "recipe"  # recipe = the full page (1390 prose words, plus 310 for Data path and build; no stubs); a flagship is always a recipe
 adaptation:  # required; how far up the adaptation ladder (PB-03) and what the operator brings (PB-11); bplint AD001 checks it against otel_slots
   rung: "skills"  # retrieval (needs embedding) | skills (no embedding) | retrieval-and-skills (needs embedding); these three change no model | head-retrain (Classification slot) | lora-if-gap (head retrain plus LoRA only if a measured gap remains)
   expertise: ["golden-set", "tool-contracts"]  # taxonomy (iff classification) | golden-set (always) | gate-labels (iff decision) | tool-contracts (iff a tool-contract item) | corpus (iff embedding)
@@ -40,7 +40,7 @@ placement:  # required; one key per tier (far-edge | regional | core); runs list
   regional: {runs: ["llm-small", "safety"], note: ""}  # put every otel_slots entry on a tier; note: 15 words or fewer, required when runs is empty to say why
 ---
 
-<!-- Recipe template (depth: recipe). Page budget: 1350 prose words, plus 250 for Data path and build. A recipe fills every section and stubs none.
+<!-- Recipe template (depth: recipe). Page budget: 1390 prose words, plus 310 for Data path and build. A recipe fills every section and stubs none.
      For a shorter catalog entry, use templates/use-case-entry.md instead.
      Writing rules: framework/style-guide.md. Name each component by its role and the Red Hat product used. Write no product support status.
      Vale tips: start the text after a bullet label or an H3 colon in lowercase; refer to tables by name, never as "above" or "below". -->

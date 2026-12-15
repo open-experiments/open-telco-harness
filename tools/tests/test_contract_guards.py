@@ -458,6 +458,11 @@ DS_FORBIDDEN = ("write_high", '"notify"', '\\"notify\\"', '"read"', '\\"read\\"'
 
 
 def is_decision_request(fence: str) -> bool:
+    """A Decision 2.0 chat request (model or LOOK..STOP options in messages or a
+    prompt), or a Decision 2.5 /v1/systemone request (questions whose criteria
+    are the gate labels LOOK..STOP)."""
+    if re.search(r'"questions"', fence):
+        return bool(DECISION_OPTIONS.search(fence))
     if not re.search(r'"(?:messages|prompt)"', fence):
         return False
     return bool(re.search(r'"model"\s*:\s*"[^"]*decision', fence, re.I) or DECISION_OPTIONS.search(fence))

@@ -66,16 +66,20 @@ types:
   use-case:
     # Keyed on front-matter depth: a recipe is the full page, an entry is one page.
     # The entry budget comes from the maximal-entry fixture
-    # (tools/tests/fixtures/budget/entry-max): 843 prose words, rounded up to 850.
+    # (tools/tests/fixtures/budget/entry-max): 843 prose words, rounded up to 850,
+    # then raised to 890 (below).
     # The 843 leaves out the fixture's Data path and build section, which
     # data_path_words covers (the fixture holds 1097 prose words in all).
+    # Raised 2026-12 for the OTel 2.5 notes and the new example steps: +40 page
+    # words for the notes outside Data path and build (What you need,
+    # Limitations), +60 data path words for the example steps.
     page_words:
-      recipe: 1350
-      entry: 850
+      recipe: 1390
+      entry: 890
     # An idea page (front matter has an idea object) adds this to its page budget.
     idea_block_words: 150
     # Every use-case page adds this for the Data path and build section.
-    data_path_words: 250
+    data_path_words: 310
     sources_section: "Sources"
     sections:
       - title: Problem and value

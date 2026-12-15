@@ -987,9 +987,11 @@ def test_llm_large_page_lints_clean_in_both_generations(tmp_path, generation):
 
 
 def test_decision_25_page_lints_clean(tmp_path):
-    from tools.tests.test_data_path import SYSTEMONE_CALL, data_body, page
+    from tools.tests.test_data_path import CHAT_CALL, SYSTEMONE_CALL, data_body, page
 
-    placement = {"regional": {"runs": ["decision"], "note": ""}}
-    fm = use_case_fm(otel_slots=["decision"], placement=placement, slot_generations=slot_generations_for(placement, GENERATION_25))
-    assert fm["slot_generations"] == {"decision": "2.5"}
-    assert lint(tmp_path, page(data_body(SYSTEMONE_CALL), fm=fm)) == []
+    placement = {"regional": {"runs": ["decision", "llm-small"], "note": ""}}
+    gens = slot_generations_for(placement, GENERATION_25)
+    ad = dict(UC_ADAPTATION, expertise=["golden-set", "gate-labels", "tool-contracts"])
+    fm = use_case_fm(otel_slots=["decision", "llm"], placement=placement, slot_generations=gens, adaptation=ad)
+    assert gens == {"decision": "2.5", "llm-small": "1.x"}
+    assert lint(tmp_path, page(data_body(SYSTEMONE_CALL + "\n" + CHAT_CALL), fm=fm)) == []
