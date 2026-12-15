@@ -58,7 +58,7 @@ def test_single_mkdocs_404(site_dir, explorer_dist):
     assert page.is_file()
     html = page.read_text(encoding="utf-8")
     assert '<meta name="generator" content="mkdocs-' in html
-    roots = {"/otel-telco-blueprints/", "/otel-telco-blueprints/."}
+    roots = {"/open-telco-harness/", "/open-telco-harness/."}
     assert any(href in roots for href, _ in _anchors(html)), "404 page has no link to the site root"
 
 
@@ -104,7 +104,7 @@ def test_old_home_is_explorer(site_dir):
         ("All recipes", "recipes/"),
     ):
         assert any(
-            text.startswith(label) and href == f"/otel-telco-blueprints/{path}" for href, text in links
+            text.startswith(label) and href == f"/open-telco-harness/{path}" for href, text in links
         ), label
 
 
@@ -184,7 +184,7 @@ def test_no_repo_stats_widget(site_dir):
 
 
 FOOTER = re.compile(r"<footer\b.*?</footer>", re.S)
-CONTRIBUTOR_LINK = re.compile(r'<a href="(?:/otel-telco-blueprints/|\.\./)*templates/"[^>]*>\s*Write a blueprint\s*</a>')
+CONTRIBUTOR_LINK = re.compile(r'<a href="(?:/open-telco-harness/|\.\./)*templates/"[^>]*>\s*Write a blueprint\s*</a>')
 
 
 @pytest.mark.parametrize(
@@ -262,5 +262,5 @@ def test_ideas_tab_links_resolve(site_dir):
     links = sorted({h for h, _ in _anchors(html) if h and "/recipes/ideas/" in h})
     assert len(links) == 11
     for href in links:
-        rel = href.removeprefix("/otel-telco-blueprints/")
+        rel = href.removeprefix("/open-telco-harness/")
         assert (site_dir / rel / "index.html").is_file(), href

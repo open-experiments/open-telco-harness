@@ -12,7 +12,7 @@ Every page, recipe or entry, shows how data reaches the models, a worked example
 
 Use cases that aren't recipes yet are listed as [exploration ideas](ideas/index.md).
 
-The [Use cases page](https://ravisharma5.github.io/otel-telco-blueprints/) shows the same use cases as cards.
+The [Use cases page](https://open-experiments.github.io/open-telco-harness/) shows the same use cases as cards.
 
 ## When not to use OTel
 

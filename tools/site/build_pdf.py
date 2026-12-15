@@ -49,9 +49,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "proposal/index.md"
 PRINT_CSS = ROOT / "tools/site/proposal-print.css"
 FACTS_FILE = ROOT / "data/facts-check.yaml"
-PDF_NAME = "otel-telco-blueprints-proposal.pdf"
+PDF_NAME = "open-telco-harness-proposal.pdf"
 DEFAULT_OUT = ROOT / "site/proposal" / PDF_NAME
-SITE_URL = "https://ravisharma5.github.io/otel-telco-blueprints/"
+SITE_URL = "https://open-experiments.github.io/open-telco-harness/"
 DOC_TITLE = "Open Telco (OTel) Production Harness"
 # A URL with a scheme (https:, mailto:, data:, ...).
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")

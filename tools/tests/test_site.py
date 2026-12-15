@@ -228,12 +228,12 @@ def test_contributor_page_source():
 
 
 def test_contributor_link_in_footer_config():
-    assert 'href="/otel-telco-blueprints/templates/">Write a blueprint</a>' in CONFIG["copyright"]
+    assert 'href="/open-telco-harness/templates/">Write a blueprint</a>' in CONFIG["copyright"]
 
 
 def test_readme_links_contributor_page():
     text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "[Write a blueprint](https://ravisharma5.github.io/otel-telco-blueprints/templates/)" in text
+    assert "[Write a blueprint](https://open-experiments.github.io/open-telco-harness/templates/)" in text
 
 
 FORMER_NAME = "formerly otel telco production blueprints"

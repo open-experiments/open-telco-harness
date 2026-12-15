@@ -3,7 +3,7 @@
 # proposal/, and catalog/ (added in place by tools/site/hooks.py, which publishes catalog/ under
 # recipes/). Every page needs a nav line. The explorer owns the home page.
 site_name: Open Telco (OTel) Production Harness
-site_url: https://ravisharma5.github.io/otel-telco-blueprints/
+site_url: https://open-experiments.github.io/open-telco-harness/
 # No repo_url: Material's repo widget fetches stats from api.github.com. The
 # GitHub link sits in extra.social instead (a plain link, no request).
 docs_dir: site-src
@@ -15,7 +15,7 @@ hooks:
 # depth shares this line (the merge link check resolves it).
 copyright: >-
   Docs CC BY 4.0, code Apache-2.0 ·
-  <a href="/otel-telco-blueprints/templates/">Write a blueprint</a>
+  <a href="/open-telco-harness/templates/">Write a blueprint</a>
 theme:
   name: material
   # Light and dark follow the system setting, like brand/tokens.css (no toggle).
@@ -84,7 +84,7 @@ not_in_nav: |
   /templates.md
 nav:
   # Same order as the explorer header; Use cases is the explorer at the site root.
-  - Use cases: /otel-telco-blueprints/
+  - Use cases: /open-telco-harness/
   - Recipes:
       # Grouped by domain in schema order, then Ideas; pages sorted by id (tools/tests/test_site.py).
       - Overview: catalog/index.md

@@ -14,7 +14,7 @@ Facts checked as of 2026-12-14.
 
 Formerly OTel Telco Production Blueprints. Operators write blueprints, and this project is the harness they build them with.
 
-Download the proposal as a PDF: <a href="otel-telco-blueprints-proposal.pdf">otel-telco-blueprints-proposal.pdf</a>
+Download the proposal as a PDF: <a href="open-telco-harness-proposal.pdf">open-telco-harness-proposal.pdf</a>
 
 ## At a glance
 
@@ -176,7 +176,7 @@ Reference implementations are planned for these four recipes first.
 
 ## The explorer
 
-The [use-case explorer](https://ravisharma5.github.io/otel-telco-blueprints/) shows every use case as a card.
+The [use-case explorer](https://open-experiments.github.io/open-telco-harness/) shows every use case as a card.
 Pick a goal, open a use case, and choose your hardware setup to see which models fit, where they run, and what you bring.
 
 ## What's next and how to engage

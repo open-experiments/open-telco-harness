@@ -74,7 +74,7 @@ docs:
 # brew install pango). The builder runs only with REQUIRE_PDF=1, so make site and
 # make ci skip it unless it is set; the Pages workflow installs pinned Pango and sets it.
 proposal-pdf:
-	REQUIRE_PDF=1 uv run python -m tools.site.build_pdf --out site/proposal/otel-telco-blueprints-proposal.pdf
+	REQUIRE_PDF=1 uv run python -m tools.site.build_pdf --out site/proposal/open-telco-harness-proposal.pdf
 
 # PDF tests that need no built site. Every pdf test skips unless REQUIRE_PDF=1, and
 # fails with it when Pango is missing. Run before every push that touches the
@@ -86,14 +86,14 @@ test-pdf:
 # The proposal PDF is built into site/ after the docs build (which cleans site/)
 # and before the merge, so the link check sees it.
 site: docs explorer
-	uv run python -m tools.site.build_pdf --out site/proposal/otel-telco-blueprints-proposal.pdf
+	uv run python -m tools.site.build_pdf --out site/proposal/open-telco-harness-proposal.pdf
 	uv run python -m tools.site.merge_site
 
-# Serves the merged site at http://127.0.0.1:8000/otel-telco-blueprints/ (run make site first).
+# Serves the merged site at http://127.0.0.1:8000/open-telco-harness/ (run make site first).
 preview:
 	rm -rf .preview
 	mkdir -p .preview
-	cp -R site .preview/otel-telco-blueprints
+	cp -R site .preview/open-telco-harness
 	python3 -m http.server 8000 -d .preview
 
 serve:
