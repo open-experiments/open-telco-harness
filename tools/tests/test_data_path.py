@@ -159,6 +159,56 @@ def test_model_call_without_json_fence_is_da002(tmp_path):
     assert len(findings) == 1 and "json" in findings[0].message.lower()
 
 
+SYSTEMONE_REQUEST = (
+    '{"state": {"proposed_step": {"risk_class": "write_low"}}, "questions": {"gate": {"type": "choice",'
+    ' "instructions": "Which gate label fits?", "criteria": {"LOOK": null, "NOTIFY": null, "REVIEW": null,'
+    ' "ACT": null, "STOP": null}}}}'
+)
+SYSTEMONE_CALL = f"`decision`: `POST /v1/systemone`\n\n```json\n{SYSTEMONE_REQUEST}\n```\n"
+
+
+def decision_page(body, generation):
+    fm = use_case_fm(otel_slots=["decision"], placement={"regional": {"runs": ["decision"], "note": ""}},
+                     slot_generations={"decision": generation})  # fmt: skip
+    return page(body, fm=fm)
+
+
+def test_decision_25_with_systemone_passes(tmp_path):
+    assert da(tmp_path, decision_page(data_body(SYSTEMONE_CALL), "2.5")) == []
+
+
+def test_decision_25_needs_systemone_not_top_logprobs(tmp_path):
+    call = slot_call("/v1/chat/completions", "decision")
+    findings = da(tmp_path, decision_page(data_body(call), "2.5"), "DA002")
+    assert len(findings) == 1 and "/v1/systemone" in findings[0].message, findings
+
+
+def test_decision_20_needs_chat_and_top_logprobs(tmp_path):
+    findings = da(tmp_path, decision_page(data_body(SYSTEMONE_CALL), "2.0"), "DA002")
+    assert {f.message.rsplit(" ", 1)[-1] for f in findings} == {"/v1/chat/completions", "top_logprobs"}, findings
+
+
+def test_systemone_on_decision_20_page_is_da003(tmp_path):
+    findings = da(tmp_path, decision_page(data_body(SYSTEMONE_CALL), "2.0"), "DA003")
+    assert len(findings) == 1 and "/v1/systemone" in findings[0].message, findings
+
+
+def test_systemone_on_decision_25_page_is_not_da003(tmp_path):
+    body = data_body(SYSTEMONE_CALL, bodies={"Preparation": "The gateway path forwards /v1/systemone."})
+    assert da(tmp_path, decision_page(body, "2.5"), "DA003") == []
+
+
+def test_top_logprobs_fence_on_decision_25_page_is_da003(tmp_path):
+    call = SYSTEMONE_CALL + "\n```json\n" + SLOT_REQUESTS["decision"] + "\n```\n"
+    findings = da(tmp_path, decision_page(data_body(call), "2.5"), "DA003")
+    assert len(findings) == 1 and "top_logprobs" in findings[0].message, findings
+
+
+def test_top_logprobs_prose_on_decision_25_page_is_not_da003(tmp_path):
+    call = "Decision 2.0 sites read `top_logprobs` instead.\n\n" + SYSTEMONE_CALL
+    assert da(tmp_path, decision_page(data_body(call), "2.5"), "DA003") == []
+
+
 # ---- DA003 -----------------------------------------------------------------
 
 

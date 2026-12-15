@@ -517,6 +517,23 @@ def test_ds001_unescaped_risk_class_counts():
     assert ds001_fence_problems(fence)
 
 
+def _systemone_fence(risk: str, labels: str = '"LOOK": null, "NOTIFY": null, "REVIEW": null, "ACT": null, "STOP": null') -> str:
+    return (
+        '```json\n{"state": {"proposed_step": {"capability": "core.nf_instance_restart", "risk_class": "' + risk + '"}},'
+        ' "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits?", "criteria": {' + labels + "}}}}\n```\n"
+    )
+
+
+@pytest.mark.parametrize("risk, ok", [("write_low", True), ("write_high", False), ("notify", False), ("read", False)])
+def test_ds001_systemone_fence_cases(risk, ok):
+    assert is_decision_request(_systemone_fence(risk))
+    assert (ds001_fence_problems(_systemone_fence(risk)) == []) is ok
+
+
+def test_ds001_questions_without_gate_labels_is_not_decision():
+    assert not is_decision_request(_systemone_fence("write_high", '"yes": null, "no": null'))
+
+
 @params([p for p in DATA_PATH_PAGES if "decision" in slots_of(p)])
 def test_ds001_decision_skip(path):
     skip_if_pending("DS001", _id(path))
@@ -777,6 +794,8 @@ def test_sv001_cases():
     assert sv001_problems({"per_slot": [{"id": "decision", "comment": "Decision (routing thresholds)"}]})
     assert sv001_problems({"per_slot": [{"id": "gate", "roles": ["decision", "safety"], "lines": [{"trailing_comment": "routes"}]}]})
     assert not sv001_problems({"per_slot": [{"id": "llm-31b", "roles": ["llm-large"], "comment": "LLM 31B (tool calling)"}]})
+    gateway = {"per_slot": [{"id": "decision", "lines": [{"args": [{"why": "Decision 2.5 sits behind the gateway path on /v1/systemone."}]}]}]}
+    assert not sv001_problems(gateway)
 
 
 @pytest.mark.parametrize("rel", SERVING_DATA, ids=SERVING_DATA)

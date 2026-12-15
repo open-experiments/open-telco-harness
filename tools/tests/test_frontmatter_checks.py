@@ -171,11 +171,15 @@ WAVE_FOR_CEILING = {"inform": 1, "act-within-policy": 3}
 GENERATION_FOR_ROLE = {"llm-large": "2.0", "decision": "2.0"}
 
 
-def slot_generations_for(placement):
-    """The `slot_generations` map matching every role a placement runs."""
+GENERATION_25 = {"llm-large": "2.5", "decision": "2.5", "embedding": "2.5", "reranker": "2.5"}
+
+
+def slot_generations_for(placement, generations=None):
+    """The `slot_generations` map matching every role a placement runs; `generations` overrides GENERATION_FOR_ROLE."""
     runs = [t.get("runs") for t in placement.values() if isinstance(t, dict)]
     roles = {r for rs in runs if isinstance(rs, list) for r in rs if isinstance(r, str)}
-    return {r: GENERATION_FOR_ROLE.get(r, "1.x") for r in sorted(roles)}
+    table = GENERATION_FOR_ROLE if generations is None else generations
+    return {r: table.get(r, "1.x") for r in sorted(roles)}
 
 
 def platform_fm(**overrides):
@@ -964,3 +968,28 @@ def test_wave_1_above_inform_is_wv001_error(tmp_path):
 def test_wave_outside_the_enum_is_fm002(tmp_path):
     findings = lint(tmp_path, render(use_case_fm(wave=4), use_case_sections()))
     assert codes(findings) == ["FM002"]
+
+
+# ---- slot_generations for both OTel generations ----------------------------
+
+
+@pytest.mark.parametrize("generations, want", [(None, "2.0"), (GENERATION_25, "2.5")], ids=["2.0", "2.5"])
+def test_slot_generations_for_both_generations(generations, want):
+    placement = {"core": {"runs": ["llm-large", "decision"], "note": ""}, "regional": {"runs": ["safety"], "note": ""}}
+    assert slot_generations_for(placement, generations) == {"decision": want, "llm-large": want, "safety": "1.x"}
+
+
+@pytest.mark.parametrize("generation", ["2.0", "2.5"])
+def test_llm_large_page_lints_clean_in_both_generations(tmp_path, generation):
+    placement = {"regional": {"runs": ["llm-large"], "note": ""}}
+    fm = use_case_fm(placement=placement, slot_generations={"llm-large": generation})
+    assert lint(tmp_path, render(fm, use_case_sections(roles={"llm-large"}))) == []
+
+
+def test_decision_25_page_lints_clean(tmp_path):
+    from tools.tests.test_data_path import SYSTEMONE_CALL, data_body, page
+
+    placement = {"regional": {"runs": ["decision"], "note": ""}}
+    fm = use_case_fm(otel_slots=["decision"], placement=placement, slot_generations=slot_generations_for(placement, GENERATION_25))
+    assert fm["slot_generations"] == {"decision": "2.5"}
+    assert lint(tmp_path, page(data_body(SYSTEMONE_CALL), fm=fm)) == []

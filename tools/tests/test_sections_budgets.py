@@ -352,8 +352,13 @@ def test_recipe_with_idea_gets_the_allowance(tmp_path):
 # ---- data path allowance -------------------------------------------------
 
 
-def test_data_path_allowance_is_250():
-    assert DATA_PATH_WORDS == 250
+def test_data_path_allowance_is_310():
+    assert DATA_PATH_WORDS == 310
+
+
+def test_use_case_page_budgets_raised_for_otel_25():
+    assert PAGE_WORDS == {"recipe": 1390, "entry": 890}
+    assert UC_BUDGETS["idea_block_words"] == 150
     assert "data_path_words" not in PAGE_WORDS
 
 
