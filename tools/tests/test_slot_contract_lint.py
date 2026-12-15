@@ -416,12 +416,6 @@ def test_bite_answer_outside_options():
     assert any("answer" in p and "F" in p for p in problems), problems
 
 
-def test_bite_spaced_or_lowercase_letter_outside_options():
-    for token in (" F", "f", " f"):
-        problems = readout("decision@2.0", decision_request(), decision_response(tokens=("C", token)))
-        assert any("top_logprobs" in p and repr(token) in p for p in problems), (token, problems)
-
-
 def test_accepts_spaced_and_lowercase_option_letters():
     resp = decision_response(tokens=(" C", "c", " B", "b"))
     assert readout("decision@2.0", decision_request(), resp) == []
@@ -1208,3 +1202,236 @@ def test_alias_map_fails_on_two_slots(monkeypatch):
             sc.in_use_by_alias()
     finally:
         sc.in_use_by_alias.cache_clear()
+
+
+# ---- embedding@2.5: caller prefixes on input ----
+
+QUERY = "task: search result | query: "
+
+
+def embed_template(inp):
+    return sc._template_messages(sc.contract("embedding@2.5"), {"model": "otel-embedding", "input": inp})
+
+
+def test_accepts_embedding_prefixes():
+    assert embed_template(QUERY + "Why did smf-2 drop sessions?") == []
+    assert embed_template([QUERY + "smf-2 drops", "title: none | text: smf-2 session setup failures rose."]) == []
+    assert embed_template(["title: RFC 8040 RESTCONF | text: RESTCONF uses HTTP methods."]) == []
+
+
+def test_accepts_embedding_placeholders():
+    assert embed_template("<the query with its prefix>") == []
+    assert embed_template(["<the query with its prefix>"]) == []
+    assert embed_template([QUERY + "<the operator question>", "title: none | text: <a passage>"]) == []
+
+
+def test_bite_embedding_without_prefix():
+    for inp in ("Why did smf-2 drop sessions?", "query: smf-2 drops", ["title: none | text: ok", "plain passage"]):
+        problems = embed_template(inp)
+        assert len(problems) == 1 and "prefix" in problems[0], (inp, problems)
+
+
+def test_bite_embedding_prefix_without_text_or_title():
+    for inp in (QUERY, "title: none | text: ", "title:  | text: smf-2 drops"):
+        problems = embed_template(inp)
+        assert len(problems) == 1, (inp, problems)
+
+
+def test_bite_embedding_input_not_text():
+    problems = embed_template([3])
+    assert len(problems) == 1 and "string" in problems[0], problems
+
+
+def test_bite_embedding_prefix_on_page(tmp_path):
+    req = {"model": "otel-embedding", "input": "smf-2 drops", "encoding_format": "float"}
+    resp = {"data": [{"index": 0, "embedding": [0.1]}]}
+    call = step(1, "`embedding`: `POST /v1/embeddings`, with the query.", req, resp)
+    findings = run(tmp_path, uc_page(call, ["embedding"], generations={"embedding": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "prefix" in findings[0].message
+
+
+# ---- tool-calling fields and tool names ----
+
+TOOL = {"type": "function", "function": {"name": "get_alarm", "description": "Read one alarm.",
+                                          "parameters": {"type": "object", "properties": {}}}}  # fmt: skip
+
+
+def tool_request(**over):
+    body = {"model": "otel-llm", "messages": [{"role": "user", "content": "Read alarm a-1"}], "tools": [TOOL]}
+    body.update(over)
+    return body
+
+
+def named(name):
+    return {"type": "function", "function": {"name": name}}
+
+
+def test_accepts_tool_fields_absent_or_valid():
+    assert sc.tool_problems({"model": "otel-llm", "messages": []}) == []
+    for choice in ("auto", "none", "required", named("get_alarm")):
+        assert sc.tool_problems(tool_request(tool_choice=choice)) == [], choice
+    for fmt in ({"type": "text"}, {"type": "json_object"},
+                {"type": "json_schema", "json_schema": {"name": "verdict", "schema": {"type": "object"}}},
+                {"type": "json_schema", "json_schema": {"name": "v", "schema": {}, "strict": True}},
+                "<the response format>"):  # fmt: skip
+        assert sc.tool_problems(tool_request(response_format=fmt)) == [], fmt
+
+
+def test_bite_tool_choice():
+    for choice in ("any", named("get_ticket"), {"type": "function"}, {"type": "tool", "function": {"name": "get_alarm"}}, 3):
+        problems = sc.tool_problems(tool_request(tool_choice=choice))
+        assert len(problems) == 1 and "tool_choice" in problems[0], (choice, problems)
+
+
+def test_bite_tool_choice_without_tools():
+    problems = sc.tool_problems({"model": "otel-llm", "messages": [], "tool_choice": "required"})
+    assert len(problems) == 1 and "tools" in problems[0], problems
+    assert sc.tool_problems({"model": "otel-llm", "messages": [], "tool_choice": "none"}) == []
+
+
+def test_bite_response_format():
+    for fmt in ({"type": "xml"}, {"type": "json_schema"}, {"type": "json_schema", "json_schema": {"name": "v"}},
+                {"type": "json_object", "schema": {}}, "json"):  # fmt: skip
+        problems = sc.tool_problems(tool_request(response_format=fmt))
+        assert len(problems) == 1 and "response_format" in problems[0], (fmt, problems)
+
+
+def test_bite_tool_names():
+    for name in ("get.alarm", "Get_alarm", "1get", "get-alarm", "self", "user", "commentary", "developer", 7):
+        tool = {"type": "function", "function": {"name": name, "parameters": {}}}
+        problems = sc.tool_problems(tool_request(tools=[tool]))
+        assert len(problems) == 1 and "tool name" in problems[0], (name, problems)
+
+
+def test_accepts_tool_name_placeholder():
+    tool = {"type": "function", "function": {"name": "<tool name>"}}
+    assert sc.tool_problems(tool_request(tools=[tool])) == []
+    assert sc.tool_problems(tool_request(tools=["<the MCP tool list>"])) == []
+    assert sc.tool_problems(tool_request(tools="<the MCP tool list>")) == []
+
+
+def tool_call_response(name, args='{"id": "a-1"}'):
+    call = {"id": "call-1", "type": "function", "function": {"name": name, "arguments": args}}
+    return chat_response({"role": "assistant", "content": None, "tool_calls": [call]}, finish_reason="tool_calls")
+
+
+def test_accepts_tool_call_named_in_request():
+    assert readout("llm-large@2.5", tool_request(), tool_call_response("get_alarm")) == []
+    assert readout("llm-large@2.5", None, tool_call_response("get_alarm")) == []
+    assert readout("llm-large@2.5", tool_request(tools="<tools>"), tool_call_response("get_alarm")) == []
+
+
+def test_bite_tool_call_not_in_request_tools():
+    problems = readout("llm-large@2.5", tool_request(), tool_call_response("get_ticket"))
+    assert len(problems) == 1 and "get_ticket" in problems[0], problems
+    no_tools = {"model": "otel-llm", "messages": [{"role": "user", "content": "x"}]}
+    problems = readout("llm-large@2.5", no_tools, tool_call_response("get_alarm"))
+    assert len(problems) == 1 and "get_alarm" in problems[0], problems
+
+
+def test_bite_tool_fields_on_page(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`, with the tools.",
+                tool_request(tool_choice=named("get_ticket")), tool_call_response("get_alarm"))  # fmt: skip
+    findings = run(tmp_path, uc_page(call, ["llm-large"], generations={"llm-large": "2.5"}))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "tool_choice" in findings[0].message
+
+
+# ---- Safety evidence check ----
+
+
+def test_accepts_safety_abstain_after_any_leading_whitespace():
+    for text in ("\n\n" + ABSTAIN, "  \t" + ABSTAIN, "\n Not found in context"):
+        assert readout("safety@1.x", None, safety_response(text)) == [], repr(text)
+
+
+def test_accepts_safety_empty_output_as_abstain():
+    for text in ("", "   ", "\n"):
+        assert readout("safety@1.x", None, safety_response(text)) == [], repr(text)
+
+
+def test_bite_safety_abstain_not_first_after_whitespace():
+    problems = readout("safety@1.x", None, safety_response("\n Sorry. " + ABSTAIN))
+    assert len(problems) == 1 and "abstain" in problems[0], problems
+
+
+def test_bite_safety_max_tokens_on_page(tmp_path):
+    resp = safety_response(" The drop follows the upf-4 restart.")
+    call = step(1, "`safety`: `POST /v1/completions`, with the passages.", safety_request(32), resp)
+    findings = run(tmp_path, uc_page(call, ["safety"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "max_tokens must be at least 64" in findings[0].message
+
+
+# ---- Decision 2.0 option letters ----
+
+
+def test_lowercase_and_word_tokens_are_not_letters():
+    for token in ("f", " f", "The", "AB"):
+        resp = decision_response(tokens=("C", token))
+        assert readout("decision@2.0", decision_request(), resp) == [], token
+
+
+def test_bite_spaced_uppercase_letter_outside_options():
+    for token in (" F", "F ", "\nF"):
+        problems = readout("decision@2.0", decision_request(), decision_response(tokens=("C", token)))
+        assert any("top_logprobs" in p and repr(token) in p for p in problems), (token, problems)
+
+
+def test_option_probs_sums_duplicates_and_renormalises():
+    import math
+
+    tops = [{"token": "A", "logprob": math.log(0.3)}, {"token": " A", "logprob": math.log(0.2)},
+            {"token": "B", "logprob": math.log(0.25)}, {"token": "a", "logprob": math.log(0.1)},
+            {"token": "The", "logprob": math.log(0.05)}]  # fmt: skip
+    probs, mass = sc.option_probs(tops, ["A", "B", "C"])
+    assert mass == pytest.approx(0.75)
+    assert probs == pytest.approx({"A": 0.5 / 0.75, "B": 0.25 / 0.75, "C": 0.0})
+
+
+def test_option_probs_no_letters():
+    probs, mass = sc.option_probs([{"token": "The", "logprob": -0.1}, {"token": "x"}], ["A", "B"])
+    assert mass == 0 and probs == {"A": 0.0, "B": 0.0}
+
+
+# ---- placed roles show a request ----
+
+WR03 = {
+    "broadband-digital-troubleshooting", "camara-care-diagnostics", "churn-risk-explanation",
+    "grounded-knowledge-assistant", "oran-ric-xapp-assistant", "ran-core-code-assistant",
+    "revenue-assurance-triage", "signalling-attack-classification", "spec-summarisation",
+    "oss-bss-architecture-guidance",
+}  # fmt: skip
+
+
+def test_placed_role_pending_is_wr03_only():
+    assert isinstance(sc.PLACED_ROLE_PENDING, frozenset)
+    assert sc.PLACED_ROLE_PENDING <= WR03
+
+
+def test_bite_placed_role_without_request(tmp_path):
+    findings = run(tmp_path, uc_page(decision_steps(), ["decision", "llm-large"]))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert findings[0].message == "the page places llm-large but Model call shows no otel-llm request"
+
+
+def test_bite_placed_systemone_role_without_request(tmp_path):
+    call = step(1, "`llm`: `POST /v1/chat/completions`, with the alarm.", LLM_REQUEST, chat_response())
+    gens = {"decision": "2.5", "llm-large": "2.5"}
+    findings = run(tmp_path, uc_page(call, ["decision", "llm-large"], generations=gens))
+    assert [f.code for f in findings] == ["DA006"], findings
+    assert "places decision" in findings[0].message and "/v1/systemone" in findings[0].message
+
+
+def test_accepts_placed_role_on_pending_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "PLACED_ROLE_PENDING", frozenset({tmp_path.name}))
+    assert run(tmp_path, uc_page(decision_steps(), ["decision", "llm-large"])) == []
+
+
+def test_placed_role_counts_request_with_problems(tmp_path):
+    # A matched request with a field fault still shows the role: one fault, one finding.
+    call = step(1, "`decision`: `POST /v1/chat/completions`, with the gate question.",
+                decision_request(top_logprobs=None), decision_response())  # fmt: skip
+    findings = run(tmp_path, uc_page(call, ["decision"]))
+    assert len(findings) == 1 and "top_logprobs" in findings[0].message, findings
