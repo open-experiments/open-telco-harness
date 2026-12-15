@@ -75,6 +75,7 @@ home:
     notes:
       lede: Pick a use case, see what it takes on your hardware, and follow a sourced recipe.
       otel: OTel is a family of open models tuned for telecom, not OpenTelemetry.
+      naming: Formerly OTel Telco Production Blueprints. Operators write the blueprints, and this project is the harness they build them with.
     buttons:
       otel_link: See the models
     otel_path: platform/intake-model-selection/

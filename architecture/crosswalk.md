@@ -3,7 +3,7 @@ type: "reference"
 title: "Crosswalk to the agent blueprint table"
 question: "How does this design line up with the 13-component agent blueprint table that agent-school uses?"
 doc_status: draft
-clarity_reviewed: "2026-12-06"
+clarity_reviewed: "2026-12-15"
 platform_blueprints: ["PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09"]
 otel_slots: ["llm", "embedding", "reranker", "safety", "decision", "classification"]
 ---
@@ -52,6 +52,12 @@ The article's Table 1 has no row numbers. The numbers here follow agent-school's
 | 11 | Skills | Network capabilities | Offer read, notify, and action-request tools through standards-based MCP servers, with the Classification slot as a governed tool |
 | 12 | Workload identity | Control | Give each agent its own short-lived identity with SPIFFE/SPIRE and Keycloak token exchange |
 | 13 | Tool governance | MCP Gateway | Authorize every tool call by token claims and risk class with the MCP gateway in Red Hat Connectivity Link, Kuadrant policies, and Keycloak |
+
+The article's "Harness" row is the agent loop, memory, context, and tool use, while this project's name uses "harness" for the whole production stack around the model.
+That stack is everything around the model that a production deployment needs, so it covers most rows of Table 1.
+Operators write blueprints from their own findings, and this project is the harness they build them with.
+That is why the pages still say platform blueprint and use-case blueprint.
+The project was formerly OTel Telco Production Blueprints.
 
 ### Extension rows
 

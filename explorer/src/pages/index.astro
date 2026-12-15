@@ -21,6 +21,7 @@ const steps = how.steps.headings.map((title, i) => ({ n: i + 1, title, body: how
     <p class="otel-line">
       {hero.notes.otel} <a href={base + hero.otel_path}>{hero.buttons.otel_link}</a>
     </p>
+    <p class="naming-line">{hero.notes.naming}</p>
   </section>
 
   <section class="band how" aria-labelledby="how-title">
@@ -212,7 +213,7 @@ const steps = how.steps.headings.map((title, i) => ({ n: i + 1, title, body: how
   }
   h3 { margin: 0; font-size: var(--text-body); line-height: var(--leading-body); }
   .lede { margin: 0 0 var(--space-md); color: var(--color-text-muted); }
-  .otel-line {
+  .otel-line, .naming-line {
     margin: 0; color: var(--color-text-muted);
     font-size: var(--text-label); line-height: var(--leading-label);
   }

@@ -1,7 +1,7 @@
 ---
 title: "Proposal"
 doc_status: done
-clarity_reviewed: "2026-12-06"
+clarity_reviewed: "2026-12-15"
 ---
 
 # Proposal: running Open Telco (OTel) models in production
@@ -11,6 +11,8 @@ clarity_reviewed: "2026-12-06"
 Facts checked as of 2026-12-14.
 
 <!-- generated:facts-stamp end -->
+
+Formerly OTel Telco Production Blueprints. Operators write blueprints, and this project is the harness they build them with.
 
 Download the proposal as a PDF: <a href="otel-telco-blueprints-proposal.pdf">otel-telco-blueprints-proposal.pdf</a>
 

@@ -1,7 +1,7 @@
 ---
 title: "Open Telco (OTel) Production Harness"
 doc_status: done
-clarity_reviewed: "2026-11-14"
+clarity_reviewed: "2026-12-15"
 ---
 
 # Open Telco (OTel) Production Harness
@@ -16,6 +16,8 @@ clarity_reviewed: "2026-11-14"
 | Open source | Red Hat products show how the solution works. Any component can be replaced (no product support claims) |
 | Website | [Docs site on GitHub Pages](https://ravisharma5.github.io/otel-telco-blueprints/) |
 | Start here | [Definitions](framework/definitions.md), then the [glossary](framework/glossary.md) |
+
+Formerly OTel Telco Production Blueprints. Operators write blueprints from their own findings, and this project is the harness they build them with ([why the name](architecture/crosswalk.md#table-1-rows)).
 
 In this repository, "OTel" means the OTel model family, not OpenTelemetry.
 
