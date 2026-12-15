@@ -52,10 +52,27 @@
     "block": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "comment", "roles", "sources", "lines"],
+      "required": ["id", "comment", "roles", "generation", "sources", "lines"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
         "comment": { "type": "string", "minLength": 1 },
+        "generation": {
+          "description": "The OTel generation the block serves; null for a block that applies to any generation, such as static LoRA.",
+          "anyOf": [
+            { "$ref": "serving-slot-variants.schema.json#/$defs/generation" },
+            { "type": "null" }
+          ]
+        },
+        "runtime": {
+          "description": "The server and version that serve this generation, stated as a fact from the card or the server's source.",
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "description": "Block-level guidance rendered on one line under the fence with the runtime.",
+          "type": "string",
+          "minLength": 1
+        },
         "sources": {
           "description": "Sources of the block's whys; each is a Source link in the serving page Sources table.",
           "type": "array",

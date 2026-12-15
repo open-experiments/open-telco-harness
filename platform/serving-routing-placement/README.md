@@ -188,19 +188,39 @@ These failures are silent: the endpoint answers, but the output or the build is 
 # LLM 31B (pin the revision; text-only; tool calling)
 --revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
 --limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Decision (card recipe)
 --revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 # Reranker (num_labels=1)
 --runner pooling --convert classify        # endpoint /rerank
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
 # Embedding, 0.6B and 8B (Qwen3 base)
 --runner pooling --convert embed           # endpoint /v1/embeddings
 # Embedding, 22M to 335M (BERT family; no --convert)
 --runner pooling                           # endpoint /v1/embeddings
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 # Static LoRA only (never runtime hot-load)
 --enable-lora --lora-modules <name>=<path> --max-loras <n> --max-lora-rank <r>
 ```
+
+| Flags block | Runtime | Notes |
+|---|---|---|
+| Large LLM, OTel 2.5 | vLLM 0.28 or later | The card serves the bf16 weights across two 80 GB GPUs with `--tensor-parallel-size 2`. With the Muse tool parser, a `tool_choice` of required or a named tool is not enforced: it decodes the same as auto. |
+| Decision, OTel 2.5 | strands-decider 0.4 | The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. It runs on one GPU and cannot be split. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag: on the 96 GB regional GPU, size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory, start Decision first, or give Decision its own MIG slice where the GPU supports it. |
+| Reranker 1B, OTel 2.5 | vLLM, loading the repository's model code with `--trust-remote-code` | Scores are sigmoid values from 0 to 1 by default; a request that sends `use_activation: false` gets raw logits instead. Review the repository's model code at the pinned revision before you serve it. |
+| Embedding 740M, OTel 2.5 | vLLM 0.32 or later | bf16 on GPU; callers add the query and document prefixes, because `/v1/embeddings` adds none. Never serve it in fp16. A client that moves to `/v2/embed` with `input_type` set must drop its own prefixes, or they are added twice. |
 
 <!-- generated:flags-per-slot end -->
 
@@ -293,10 +313,10 @@ Each setup is a hardware profile to size a site's slots against. Memory per GPU 
 
 | Setup | Tier | GPUs per node | Memory per GPU | Notes |
 |---|---|---|---|---|
-| Far edge, Intel Xeon 6 (Granite Rapids), CPU only | Far edge | None | None (CPU only) | Intel Xeon 6 (Granite Rapids) server shared with a vDU; size it against the system memory you set aside for AI |
-| Regional site, one 48 GB GPU (Ada or newer) | Regional | 1 | 48 GB | 48 GB PCIe data-center GPU, Ada or newer; Ampere cards use W4A16 instead of FP8 |
+| Far edge, Intel Xeon 6 (Granite Rapids), CPU only | Far edge | None | None (CPU only) | Intel Xeon 6 (Granite Rapids) server shared with a vDU; size it against the system memory you set aside for AI; keeps Embedding and Reranker at OTel 1.x |
+| Regional site, one 48 GB GPU (Ada or newer) | Regional | 1 | 48 GB | 48 GB PCIe data-center GPU, Ada or newer; Ampere cards use W4A16 instead of FP8; keeps Decision at OTel 2.0 |
 | Regional site, one 96 GB GPU | Regional | 1 | 96 GB | 96 GB PCIe data-center GPU, Blackwell |
-| Regional site, two 48 GB GPUs | Regional | 2 | 48 GB | 48 GB PCIe data-center GPU, Ada or newer; Ampere cards use W4A16 instead of FP8 |
+| Regional site, two 48 GB GPUs | Regional | 2 | 48 GB | 48 GB PCIe data-center GPU, Ada or newer; Ampere cards use W4A16 instead of FP8; keeps Decision at OTel 2.0 |
 | Core pool, NVIDIA H200 or B200 | Core | 8 | 141 GB | H200 (141 GB) or B200; sized at the H200 |
 | Core pool, AMD MI300X | Core | 8 | 192 GB | MI300X (192 GB) |
 
@@ -321,6 +341,7 @@ These settings come on top of the key flags per slot; values in angle brackets a
 | Regional site, one 48 GB GPU (Ada or newer) | `--gpu-memory-utilization` | `<share for this slot>` | Gives each slot's vLLM instance a fixed share of GPU memory; the shares of all slots on one GPU sum to less than 1. |
 | Regional site, one 96 GB GPU | Model build | FP8 W8A8 for the 31B, made by the operator | The 31B in FP8 needs about 33 GB, which leaves room on 96 GB for the other regional slots. |
 | Regional site, one 96 GB GPU | `--gpu-memory-utilization` | `<share for this slot>` | Gives each slot's vLLM instance a fixed share of GPU memory; the shares of all slots on the GPU sum to less than 1. |
+| Regional site, one 96 GB GPU | Decision beside the vLLM slots | Start Decision first; size the vLLM shares around it, or give it a MIG slice | strands-decider has no GPU memory share flag, so size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory and start Decision first, or give Decision its own MIG slice where the GPU supports it. |
 | Regional site, two 48 GB GPUs | Model build | FP8 W8A8, made by the operator (W4A16 on Ampere) | No OTel FP8 build is published, so build one from the pinned checkpoint, register it, and pin it by digest; FP8 halves the bf16 weights, so several slots share one 48 GB GPU. |
 | Regional site, two 48 GB GPUs | `--tensor-parallel-size` | `1` | Places each slot service on one of the two GPUs, never split across both, because the cards share only PCIe. |
 | Regional site, two 48 GB GPUs | `--gpu-memory-utilization` | `<share for this slot>` | Gives each slot's vLLM instance a fixed share of its GPU; the shares of the slots on each GPU sum to less than 1. |
@@ -495,6 +516,16 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 41 | vLLM's `/classify` endpoint returns an `index`, `label`, `probs`, and `num_classes` for each input | project documentation | [vLLM classification](https://docs.vllm.ai/en/latest/models/pooling_models/classify/) |
 | 42 | vLLM's `/rerank` endpoint serves a classification model with one output label and returns an `index` and `relevance_score` for each document | project documentation | [vLLM scoring](https://docs.vllm.ai/en/latest/models/pooling_models/scoring/) |
 | 43 | The Decision prompt template and fixed parameters, and the Safety prompt template and abstain phrases, come from the model cards | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit), [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety), [OTel-LLM-8.3B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety) |
+| 44 | The OTel 2.5 large LLM ships in bf16 at about 59.6 GB, its card serves it on vLLM with the `muse_glimmer` tool and reasoning parsers across two 80 GB GPUs, and its weights may be updated over time, so pin a revision | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 45 | The OTel 2.5 SFT checkpoint is the other 2.5 large-LLM checkpoint, and its card says to pin a revision for reproducible deployment | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 46 | vLLM's Muse Glimmer recipe serves the base model with `muse_glimmer` as both the tool-call parser and the reasoning parser | project documentation | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
+| 47 | The Muse Glimmer tool parser treats `self` and `user` as non-tool recipients, and the Muse parser it builds on does not enforce a `tool_choice` of required or a named tool | project documentation | [vLLM Muse Glimmer tool parser](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_glimmer_tool_parser.py), [vLLM Muse tool parser](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_tool_parser.py) |
+| 48 | The OTel 2.5 Decision model ships in bf16, about 52 GB of weights in its repository, and its card serves it with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 49 | strands-decider 0.4 binds to 127.0.0.1 by default with no authentication, serves `/v1/systemone`, `/health`, and `/invocations` on one device, takes `--revision`, `--model-name`, `--max-concurrency`, and `--queue-timeout` (60 seconds by default, then a 503), and reports input and output token counts but no total | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| 50 | The OTel 2.5 embedding model runs on vLLM 0.32 or later with `--runner pooling`, in bf16 on a GPU | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| 51 | vLLM's `/v1/embeddings` adds no task prefixes; only `/v2/embed` adds them, when a request sets `input_type` | project documentation | [vLLM embedding input processor](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/pooling/embed/io_processor.py) |
+| 52 | The OTel 2.5 reranker loads its model code from the repository with `--trust-remote-code` and uses the Nemotron rerank score template | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 53 | vLLM applies a sigmoid to a one-label classification output unless the request turns activation off, so rerank scores fall between 0 and 1 by default | project documentation | [vLLM pooler activations](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/pooler/activations.py) |
 
 - Gate: after every deploy, ask each generative slot to identify itself, and fail the rollout if the answer is wrong or empty.
 - Gate: on MI350-class GPUs, confirm the pod sets `VLLM_ROCM_USE_AITER=0` and that a fixed prompt returns well-formed text before traffic arrives.

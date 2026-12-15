@@ -146,13 +146,31 @@ def flag_lines(block: dict) -> list[str]:
     return out
 
 
+FLAG_NOTE_COLUMNS = ("Flags block", "Runtime", "Notes")
+
+
+def flag_note_row(block: dict) -> list[str]:
+    """One table row under the fence: the block's slot name and generation, its runtime, and its note."""
+    name = block["comment"].split(" (", 1)[0]
+    if block["generation"]:
+        name += f", OTel {block['generation']}"
+    return [name, block.get("runtime") or "As above", block.get("note") or "None"]
+
+
 def flags_fence(data_dir: Path = DATA_DIR) -> str:
-    """The "Key flags per slot" text fence."""
+    """The "Key flags per slot" text fence, then a table row per block with a runtime or note.
+
+    Each new-generation block's header names its OTel generation.
+    """
+    blocks = _load(data_dir, "flags.yaml")["per_slot"]
     lines = ["```text"]
-    for block in _load(data_dir, "flags.yaml")["per_slot"]:
+    for block in blocks:
         lines.append("# " + block["comment"])
         lines.extend(flag_lines(block))
     lines.append("```")
+    rows = [flag_note_row(b) for b in blocks if b.get("runtime") or b.get("note")]
+    if rows:
+        lines += ["", _table(FLAG_NOTE_COLUMNS, rows)]
     return "\n".join(lines)
 
 
@@ -166,16 +184,27 @@ def _gb(x) -> str:
     return f"{x:g} GB"
 
 
+def _fallback_note(s: dict) -> str:
+    """"; keeps Decision at OTel 2.0" for each generation a setup falls back to, or ""."""
+    by_gen: dict[str, list[str]] = {}
+    for role, gen in (s.get("generation_fallback") or {}).items():
+        by_gen.setdefault(gen, []).append(ROLE_WORDS[role])
+    return "".join(f"; keeps {' and '.join(names)} at OTel {gen}" for gen, names in by_gen.items())
+
+
 def setups_table(data_dir: Path = DATA_DIR) -> str:
-    """The "Setup profiles" table, one row per setup in setups.yaml order."""
+    """The "Setup profiles" table, one row per setup in setups.yaml order.
+
+    Notes name any slot the setup keeps at an older OTel generation.
+    """
     rows = []
     for s in _load(data_dir, "setups.yaml")["setups"]:
         acc = s["accelerators"]
         if acc is None:  # CPU-only: no GPU, sized against the memory set aside for AI
-            notes = s["cpu"]["model_class"] + f"; {CPU_NOTE}"
+            notes = s["cpu"]["model_class"] + f"; {CPU_NOTE}" + _fallback_note(s)
             rows.append([s["label"], TIER_WORDS[s["tier"]], "None", "None (CPU only)", notes])
             continue
-        notes = acc["model_class"] + (f"; {AMPERE_NOTE}" if s["ampere_note"] else "")
+        notes = acc["model_class"] + (f"; {AMPERE_NOTE}" if s["ampere_note"] else "") + _fallback_note(s)
         rows.append(
             [
                 s["label"],

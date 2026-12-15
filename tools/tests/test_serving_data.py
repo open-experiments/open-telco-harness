@@ -379,6 +379,107 @@ def test_regional_decision_pool_by_generation():
     assert "re-indexing" in next(b for b in bands if b["priority"] == "lowest")["traffic"]
 
 
+FLAG_BLOCKS_25 = {
+    # id: (role, runtime, flags that must appear)
+    "llm-30b": ("llm-large", "vLLM 0.28 or later", ["--revision", "--tool-call-parser", "--reasoning-parser"]),
+    "decision-2-5": ("decision", "strands-decider 0.4", ["--revision", "--model-name", "--host"]),
+    "embedding-2-5": ("embedding", "vLLM 0.32 or later", ["--revision", "--runner", "--limit-mm-per-prompt"]),
+    "reranker-2-5": ("reranker", None, ["--revision", "--runner", "--trust-remote-code", "--chat-template"]),
+}
+
+
+def block_text(block: dict) -> str:
+    return "\n".join(strings(block))
+
+
+def test_flag_blocks_per_generation():
+    blocks = load("flags.yaml")["per_slot"]
+    seen = set()
+    for b in blocks:
+        assert "generation" in b, b["id"]
+        if b["generation"] is None:  # cross-cutting block (static LoRA), not a slot block
+            assert len(b["roles"]) > 1, b["id"]
+            continue
+        assert b["generation"] in GENERATIONS, b["id"]
+        for role in b["roles"]:
+            assert (role, b["generation"]) not in seen or role == "embedding" and b["generation"] == "1.x", (
+                b["id"],
+                role,
+            )
+            seen.add((role, b["generation"]))
+    comments = [b["comment"] for b in blocks]
+    assert len(comments) == len(set(comments)), "fence headers must be unique"
+    by_id = {b["id"]: b for b in blocks}
+    for bid, (role, runtime, flags) in FLAG_BLOCKS_25.items():
+        b = by_id[bid]
+        assert b["roles"] == [role] and b["generation"] == "2.5", bid
+        assert "(OTel 2.5" in b["comment"], bid
+        got = [a["flag"] for line in b["lines"] for a in line["args"]]
+        for flag in flags:
+            assert flag in got, (bid, flag)
+        rev = next(a for line in b["lines"] for a in line["args"] if a["flag"] == "--revision")
+        assert rev["value"] == "<sha>", bid
+        assert b.get("runtime"), bid
+        if runtime:
+            assert b["runtime"] == runtime, bid
+    assert "--trust-remote-code" in by_id["reranker-2-5"]["runtime"]
+    llm = [a for line in by_id["llm-30b"]["lines"] for a in line["args"]]
+    assert {a["value"] for a in llm if a["flag"].endswith("-parser")} == {"muse_glimmer"}
+
+
+def test_decision_25_block_text():
+    b = next(b for b in load("flags.yaml")["per_slot"] if b["id"] == "decision-2-5")
+    text = block_text(b)
+    for want in (
+        "loopback",
+        "no authentication of its own",
+        "gateway",
+        "authentication and a request-count limit",
+        DECISION_REASON,
+        "--gpu-memory-utilization",
+        "MIG",
+        "start Decision first",
+    ):
+        assert want in text, want
+    assert not re.search(r"(?i)\brout(e|es|ing)\b", text)
+
+
+def test_embedding_and_reranker_25_notes():
+    by_id = {b["id"]: b for b in load("flags.yaml")["per_slot"]}
+    assert "bf16 on GPU; callers add the query and document prefixes" in by_id["embedding-2-5"]["note"]
+    assert "scores are sigmoid values from 0 to 1 by default" in by_id["reranker-2-5"]["note"].lower()
+
+
+def test_flags_block_renders_runtime_and_notes():
+    rows = raw_rows(generated(SERVING.read_text(encoding="utf-8"), "flags-per-slot"))
+    assert rows[0] == list(render_serving.FLAG_NOTE_COLUMNS)
+    want = [render_serving.flag_note_row(b) for b in load("flags.yaml")["per_slot"] if b.get("runtime") or b.get("note")]
+    assert rows[1:] == want
+    assert all("OTel 2.5" in r[0] for r in want) and len(want) == 4
+
+
+def test_regional_96_decision_colocation_row():
+    rows = [r for r in load("flags.yaml")["per_setup"] if r["setup"] == "regional-96"]
+    row = next(r for r in rows if r.get("when_roles") == ["decision"])
+    text = row["setting"] + row["value"] + row["why"]
+    assert "strands-decider" in text and "--gpu-memory-utilization" in text and "MIG" in text
+
+
+def test_flag_block_sources_on_page():
+    urls = sources_table_urls()
+    for b in load("flags.yaml")["per_slot"]:
+        for u in b["sources"]:
+            assert u in urls, (b["id"], u)
+    assert OTEL_CARD_PREFIX + "OTel-2.5-LLM-SFT-Checkpoint" in urls
+    assert any("strands-decider/tree/v0.4.0" in u for u in urls)
+
+
+def test_setups_table_shows_fallback():
+    block = generated(SERVING.read_text(encoding="utf-8"), "setups")
+    assert "keeps Decision at OTel 2.0" in block
+    assert "keeps Embedding and Reranker at OTel 1.x" in block
+
+
 def test_flag_blocks_have_why():
     for block in load("flags.yaml")["per_slot"]:
         for line in block["lines"]:
@@ -411,6 +512,17 @@ CPU_SETTINGS = [
 PERF_CLAIM = re.compile(r"tok/s|tokens per second|\d+\s*ms\b|x faster", re.I)
 
 
+ROLE_NAMES = {"decision": "Decision", "embedding": "Embedding", "reranker": "Reranker"}
+
+
+def fallback_note(s: dict) -> str:
+    """"; keeps Decision at OTel 2.0" style suffix for a setup with a generation fallback."""
+    by_gen: dict[str, list[str]] = {}
+    for role, gen in (s.get("generation_fallback") or {}).items():
+        by_gen.setdefault(gen, []).append(ROLE_NAMES[role])
+    return "".join(f"; keeps {' and '.join(names)} at OTel {gen}" for gen, names in by_gen.items())
+
+
 def setup_row(s: dict) -> list[str]:
     if s["accelerators"] is None:
         return [
@@ -418,10 +530,10 @@ def setup_row(s: dict) -> list[str]:
             "Far edge",
             "None",
             "None (CPU only)",
-            s["cpu"]["model_class"] + "; size it against the system memory you set aside for AI",
+            s["cpu"]["model_class"] + "; size it against the system memory you set aside for AI" + fallback_note(s),
         ]
     acc = s["accelerators"]
-    notes = acc["model_class"] + (f"; {AMPERE_NOTE}" if s["ampere_note"] else "")
+    notes = acc["model_class"] + (f"; {AMPERE_NOTE}" if s["ampere_note"] else "") + fallback_note(s)
     return [
         s["label"],
         s["tier"].capitalize(),

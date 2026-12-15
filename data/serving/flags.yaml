@@ -4,11 +4,15 @@
 # fence byte for byte. Each flag carries a one-sentence why, and each block
 # lists the sources of its whys; every source is a Source link in the serving
 # page Sources table, and the explorer links them next to the flags.
+# generation names the OTel generation a block serves (null for a block that
+# applies to any generation, such as static LoRA); there is one block per slot
+# and generation. runtime and note render as one line under the fence.
 
 per_slot:
   - id: llm-31b
     comment: "LLM 31B (pin the revision; text-only; tool calling)"
     roles: [llm-large]
+    generation: "2.0"
     sources:
       - https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT
       - https://docs.vllm.ai/projects/recipes/en/latest/Google/Gemma4.html
@@ -33,9 +37,53 @@ per_slot:
         continue: false
         trailing_comment: null
         pad_to: null
+  - id: llm-30b
+    comment: "Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)"
+    roles: [llm-large]
+    generation: "2.5"
+    runtime: "vLLM 0.28 or later"
+    note: "The card serves the bf16 weights across two 80 GB GPUs with `--tensor-parallel-size 2`. With the Muse tool parser, a `tool_choice` of required or a named tool is not enforced: it decodes the same as auto."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
+      - https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_glimmer_tool_parser.py
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_tool_parser.py
+    lines:
+      - args:
+          - flag: "--revision"
+            value: "<sha>"
+            why: "Pins the checkpoint, because the model card says the weights may be updated over time."
+          - flag: "--max-model-len"
+            value: "16384"
+            why: "Caps the context at the length the model card uses, which bounds KV cache use."
+          - flag: "--enable-auto-tool-choice"
+            value: null
+            why: "Lets the model decide when to call a tool, which agent workflows need."
+        continue: true
+        trailing_comment: null
+        pad_to: null
+      - args:
+          - flag: "--tool-call-parser"
+            value: "muse_glimmer"
+            why: "Parses Muse Glimmer tool-call output into structured tool calls."
+          - flag: "--reasoning-parser"
+            value: "muse_glimmer"
+            why: "Splits the model's reasoning from its answer, so the answer arrives in the message content."
+        continue: true
+        trailing_comment: null
+        pad_to: null
+      - args:
+          - flag: "--limit-mm-per-prompt"
+            value: "'{\"image\": 0, \"video\": 0}'"
+            why: "Turns off image and video input, so the model serves text only and frees memory."
+        continue: false
+        trailing_comment: null
+        pad_to: null
   - id: decision
     comment: "Decision (card recipe)"
     roles: [decision]
+    generation: "2.0"
     sources:
       - https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit
     lines:
@@ -55,9 +103,46 @@ per_slot:
         continue: false
         trailing_comment: null
         pad_to: null
+  - id: decision-2-5
+    comment: "Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)"
+    roles: [decision]
+    generation: "2.5"
+    runtime: "strands-decider 0.4"
+    note: "The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. It runs on one GPU and cannot be split. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag: on the 96 GB regional GPU, size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory, start Decision first, or give Decision its own MIG slice where the GPU supports it."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B
+      - https://github.com/strands-labs/strands-decider/tree/v0.4.0
+    lines:
+      - args:
+          - flag: "--revision"
+            value: "<sha>"
+            why: "Pins the checkpoint, so the gate's confidence floor stays tied to one set of weights."
+          - flag: "--model-name"
+            value: "otel-decision"
+            why: "Makes every response carry the slot's one served name, whatever the generation."
+          - flag: "--host"
+            value: "127.0.0.1"
+            why: "Keeps the server on loopback, its default, because it has no authentication of its own; an authenticating sidecar in the same pod takes requests from the gateway."
+          - flag: "--port"
+            value: "8000"
+            why: "The port the model card's serve command uses."
+        continue: true
+        trailing_comment: null
+        pad_to: null
+      - args:
+          - flag: "--max-concurrency"
+            value: "<n>"
+            why: "Sets how many requests run at once; the rest wait in a queue. The default for these checkpoints is 1."
+          - flag: "--queue-timeout"
+            value: "<seconds>"
+            why: "Sets how long a request waits before the server answers 503 (60 seconds by default); the gate treats that as a missing answer and returns STOP."
+        continue: false
+        trailing_comment: null
+        pad_to: null
   - id: classification
     comment: "Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)"
     roles: [classification]
+    generation: "1.x"
     sources:
       - https://docs.vllm.ai/en/latest/models/pooling_models/
     lines:
@@ -74,6 +159,7 @@ per_slot:
   - id: reranker
     comment: "Reranker (num_labels=1)"
     roles: [reranker]
+    generation: "1.x"
     sources:
       - https://docs.vllm.ai/en/latest/models/pooling_models/
     lines:
@@ -87,9 +173,41 @@ per_slot:
         continue: false
         trailing_comment: "endpoint /rerank"
         pad_to: 43
+  - id: reranker-2-5
+    comment: "Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)"
+    roles: [reranker]
+    generation: "2.5"
+    runtime: "vLLM, loading the repository's model code with `--trust-remote-code`"
+    note: "Scores are sigmoid values from 0 to 1 by default; a request that sends `use_activation: false` gets raw logits instead. Review the repository's model code at the pinned revision before you serve it."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B
+      - https://docs.vllm.ai/en/latest/models/pooling_models/scoring/
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/pooler/activations.py
+    lines:
+      - args:
+          - flag: "--runner"
+            value: "pooling"
+            why: "Runs the model as a pooling model that returns a relevance score for each query and passage pair."
+          - flag: "--revision"
+            value: "<sha>"
+            why: "Pins the checkpoint, so the model code that --trust-remote-code runs is the code you reviewed."
+          - flag: "--trust-remote-code"
+            value: null
+            why: "Lets vLLM load the model configuration code that ships in the repository; vLLM has no built-in configuration for this architecture."
+        continue: true
+        trailing_comment: null
+        pad_to: null
+      - args:
+          - flag: "--chat-template"
+            value: "<nemotron-rerank.jinja>"
+            why: "Applies the score template vLLM lists for this architecture, which formats each query and passage pair."
+        continue: false
+        trailing_comment: "endpoint /rerank"
+        pad_to: 43
   - id: embedding
     comment: "Embedding, 0.6B and 8B (Qwen3 base)"
     roles: [embedding]
+    generation: "1.x"
     sources:
       - https://docs.vllm.ai/en/latest/models/pooling_models/
     lines:
@@ -106,6 +224,7 @@ per_slot:
   - id: embedding-bert
     comment: "Embedding, 22M to 335M (BERT family; no --convert)"
     roles: [embedding]
+    generation: "1.x"
     sources:
       - https://docs.vllm.ai/en/latest/models/pooling_models/
     lines:
@@ -116,9 +235,37 @@ per_slot:
         continue: false
         trailing_comment: "endpoint /v1/embeddings"
         pad_to: 43
+  - id: embedding-2-5
+    comment: "Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)"
+    roles: [embedding]
+    generation: "2.5"
+    runtime: "vLLM 0.32 or later"
+    note: "bf16 on GPU; callers add the query and document prefixes, because `/v1/embeddings` adds none. Never serve it in fp16. A client that moves to `/v2/embed` with `input_type` set must drop its own prefixes, or they are added twice."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/pooling/embed/io_processor.py
+    lines:
+      - args:
+          - flag: "--runner"
+            value: "pooling"
+            why: "Runs the model as a pooling model that returns vectors; the architecture is a native embedding model, so no conversion flag is needed."
+          - flag: "--revision"
+            value: "<sha>"
+            why: "Pins the checkpoint; a new revision means a new index."
+        continue: true
+        trailing_comment: null
+        pad_to: null
+      - args:
+          - flag: "--limit-mm-per-prompt"
+            value: "'{\"image\": 0, \"audio\": 0, \"video\": 0}'"
+            why: "Turns off image, audio, and video input, so the model serves text only."
+        continue: false
+        trailing_comment: "endpoint /v1/embeddings"
+        pad_to: null
   - id: static-lora
     comment: "Static LoRA only (never runtime hot-load)"
     roles: [llm-large, llm-small]
+    generation: null
     sources:
       - https://developers.redhat.com/articles/2026/09/02/lora-backdoor-threat-how-openshift-ai-mitigates-risk
       - https://docs.vllm.ai/en/latest/configuration/engine_args/
@@ -224,6 +371,13 @@ per_setup:
     why: "Gives each slot's vLLM instance a fixed share of GPU memory; the shares of all slots on the GPU sum to less than 1."
     when_batch: null
     source: "https://docs.vllm.ai/en/latest/configuration/engine_args/"
+  - setup: regional-96
+    setting: "Decision beside the vLLM slots"
+    value: "Start Decision first; size the vLLM shares around it, or give it a MIG slice"
+    why: "strands-decider has no GPU memory share flag, so size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory and start Decision first, or give Decision its own MIG slice where the GPU supports it."
+    when_batch: null
+    when_roles: [decision]
+    source: "https://github.com/strands-labs/strands-decider/tree/v0.4.0"
   - setup: regional-2x48
     setting: "Model build"
     value: "FP8 W8A8, made by the operator (W4A16 on Ampere)"
