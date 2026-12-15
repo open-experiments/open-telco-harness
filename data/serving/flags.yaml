@@ -359,12 +359,12 @@ per_setup:
     source: "https://docs.vllm.ai/en/latest/configuration/engine_args/"
   - setup: regional-96
     setting: "Model build"
-    value: "FP8 W8A8 for the 31B, made by the operator"
-    why: "The 31B in FP8 needs about 33 GB, which leaves room on 96 GB for the other regional slots."
+    value: "FP8 W8A8 for the 30B large LLM, made by the operator"
+    why: "The large LLM in FP8 needs about 33 GB; sized from the base model's FP8 build."
     when_batch: null
     when_roles: [llm-large]
     when_fp8_swap: true
-    source: "https://huggingface.co/RedHatAI/gemma-4-31B-it-FP8-dynamic"
+    source: "https://huggingface.co/RedHatAI/Muse-Glimmer-30B-FP8-block"
   - setup: regional-96
     setting: "--gpu-memory-utilization"
     value: "<share for this slot>"
@@ -436,7 +436,7 @@ per_setup:
   - setup: core-amd
     setting: "--moe-backend"
     value: "triton"
-    why: "Decision slot only: the Red Hat AI Inference build of vLLM needs it to serve the Gemma 4 MoE on ROCm."
+    why: "Decision slot only, for Decision 2.0 on vLLM: the Red Hat AI Inference build of vLLM needs it to serve the Gemma 4 MoE on ROCm."
     when_batch: null
     when_roles: [decision]
     source: "https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-350-ga-release-notes_release-notes"

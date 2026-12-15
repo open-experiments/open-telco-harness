@@ -974,6 +974,100 @@ def test_speculative_decoding_choices():
     assert "acceptance" in (o["check"] + " ".join(o["limits"])).lower()
 
 
+GEN_2_0_TEXT = re.compile(r"Gemma 4|gemma-4|\b31B\b|26B-A4B")
+MUSE_FP8 = "https://huggingface.co/RedHatAI/Muse-Glimmer-30B-FP8-block"
+
+
+def option_details(o: dict) -> list[str]:
+    return list(o["set"]) + list(o["limits"]) + [r["title"] for r in o.get("related") or []]
+
+
+def scope_of(o: dict, item: str) -> dict | None:
+    return next((s["generations"] for s in o.get("scopes") or [] if s["item"] == item), None)
+
+
+def test_option_scopes_name_existing_details():
+    for o in options():
+        details = option_details(o)
+        items = [s["item"] for s in o.get("scopes") or []]
+        assert len(items) == len(set(items)), o["id"]
+        for item in items:
+            assert details.count(item) == 1, (o["id"], item)
+
+
+def test_gemma_and_31b_details_are_scoped_to_2_0():
+    """Every option detail written for Gemma 4, the 31B or the 26B-A4B is offered only for 2.0."""
+    for o in options():
+        for item in option_details(o):
+            if GEN_2_0_TEXT.search(item):
+                scope = scope_of(o, item)
+                assert scope, (o["id"], item)
+                assert all(gens == ["2.0"] for gens in scope.values()), (o["id"], item)
+
+
+def test_scoped_options_by_generation():
+    by_id = {o["id"]: o for o in options()}
+    spec = by_id["speculative-decoding"]
+    for_25 = render_serving.offered_items(spec, "set", "llm-large", "2.5")
+    for_20 = render_serving.offered_items(spec, "set", "llm-large", "2.0")
+    assert not any("gemma-4-31B" in s for s in for_25)
+    assert sum("gemma-4-31B" in s for s in for_20) == 2
+    assert any("n-gram" in s for s in for_25)
+    kv = by_id["kv-offload"]
+    hybrid = [s for s in kv["limits"] if "--no-disable-hybrid-kv-cache-manager" in s]
+    assert hybrid and scope_of(kv, hybrid[0]) == {"llm-large": ["2.0"]}
+    assert hybrid[0] not in render_serving.offered_items(kv, "limits", "llm-large", "2.5")
+    for oid in ("structured-outputs", "fp8-kv-cache", "speculative-decoding"):
+        o = by_id[oid]
+        dec = [s for s in o["limits"] if "Decision slot" in s]
+        assert dec and all(scope_of(o, s) == {"decision": ["2.0"]} for s in dec), oid
+    fp8 = by_id["fp8-regional"]
+    line25 = [s for s in fp8["set"] if "Muse-Glimmer-30B-FP8-block" in s]
+    assert line25 and scope_of(fp8, line25[0]) == {"llm-large": ["2.5"]}
+    assert "sizing reference" in line25[0] and "not an OTel checkpoint" in line25[0]
+    assert MUSE_FP8 in fp8["sources"]
+
+
+def test_option_table_marks_scope():
+    table = generated(SERVING.read_text(encoding="utf-8"), "advanced-options")
+    rows = {r[0]: r for r in raw_rows(table)}
+    spec = rows["Speculative decoding"]
+    assert "gemma-4-31B-it-assistant for the 31B (large LLM 2.0 only)" in spec[2]
+    assert "(large LLM 2.0 only)" in rows["KV cache offload to CPU memory and storage"][4]
+    assert "`--no-disable-hybrid-kv-cache-manager`, or the server does not start. (large LLM 2.0 only)" in (
+        rows["KV cache offload to CPU memory and storage"][4]
+    )
+
+
+def test_options_schema_generations():
+    data = load("options.yaml")
+    v = validator(OPTIONS_SCHEMA)
+    i = next(i for i, o in enumerate(data["options"]) if o.get("scopes"))
+    for name, gens in {
+        "unknown role": {"llm-huge": ["2.0"]},
+        "unknown generation": {"llm-large": ["3.0"]},
+        "empty list": {"llm-large": []},
+    }.items():
+        bad = copy.deepcopy(data)
+        bad["options"][i]["scopes"][0]["generations"] = gens
+        assert not v.is_valid(bad), name
+    good = copy.deepcopy(data)
+    good["options"][i]["generations"] = {"llm-large": ["2.0"]}
+    assert v.is_valid(good)
+
+
+def test_regional_96_model_build_row_is_25():
+    text = (DATA_DIR / "flags.yaml").read_text(encoding="utf-8")
+    assert "leaves room on 96 GB" not in text
+    row = next(
+        r for r in load("flags.yaml")["per_setup"] if r["setup"] == "regional-96" and r["setting"] == "Model build"
+    )
+    assert row["value"] == "FP8 W8A8 for the 30B large LLM, made by the operator"
+    assert row["why"] == "The large LLM in FP8 needs about 33 GB; sized from the base model's FP8 build."
+    assert row["source"] == MUSE_FP8
+    assert MUSE_FP8 in sources_table_urls()
+
+
 def test_prefix_scheduling_precise_scoring_limit():
     o = {o["id"]: o for o in options()}["prefix-scheduling"]
     limits = " ".join(o["limits"]).lower()

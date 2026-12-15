@@ -77,7 +77,37 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "serving-slot-variants.schema.json#/$defs/role" }
+        },
+        "generations": {
+          "description": "Scope of the whole option: offered only for these roles at these OTel generations.",
+          "$ref": "#/$defs/generations"
+        },
+        "scopes": {
+          "description": "Option details offered only for some roles and OTel generations. item is the exact text of one set or limits entry, or one related title.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scope" }
         }
+      }
+    },
+    "generations": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "serving-slot-variants.schema.json#/$defs/role" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "$ref": "serving-slot-variants.schema.json#/$defs/generation" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "generations"],
+      "properties": {
+        "item": { "type": "string", "minLength": 1 },
+        "generations": { "$ref": "#/$defs/generations" }
       }
     },
     "tier": { "enum": ["regional", "core"] },

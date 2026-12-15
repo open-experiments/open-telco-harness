@@ -12,6 +12,10 @@
 # option does not exclude it; elsewhere it shows why it does not apply.
 # related links inference-playbooks recipes as link plus source only.
 # The option count is read from this file; nothing else fixes it.
+# scopes lists option details written for one OTel generation of a slot: each
+# item is the exact text of a set or limits entry or a related title, offered
+# only for the roles and generations named (role -> generations). generations
+# on an option scopes the whole option the same way.
 
 options:
   - id: prefix-scheduling
@@ -120,11 +124,17 @@ options:
       - The CPU tier counts toward the pod's memory limit, so leave headroom for the rest of the host.
       - Gemma 4 models, including the 31B, need `--no-disable-hybrid-kv-cache-manager`, or the server does not start.
       - Storage tiers do not work on an engine whose workers span several nodes, and a shared filesystem tier never evicts, so manage its capacity.
-      - Built for long or resumed contexts on the large LLM; measure before using it on the Decision slot, and leave it off the pooling slots.
+      - Built for long or resumed contexts on the large LLM; leave it off the pooling slots.
+      - Measure before using it on the Decision slot.
     sources:
       - https://docs.vllm.ai/en/latest/features/kv_offloading_usage/
       - https://github.com/llm-d/llm-d/blob/565373b741e90bffa27930b4669c6e1f222f6225/docs/architecture/kv-management/kv-offloader.md
       - https://github.com/llm-d/llm-d/tree/565373b741e90bffa27930b4669c6e1f222f6225/guides/tiered-prefix-cache
+    scopes:
+      - item: "Gemma 4 models, including the 31B, need `--no-disable-hybrid-kv-cache-manager`, or the server does not start."
+        generations: {llm-large: ["2.0"]}
+      - item: "Measure before using it on the Decision slot."
+        generations: {decision: ["2.0"]}
     applies_when: []
     where_it_helps:
       - use_case: UC-AGOPS-01
@@ -157,6 +167,17 @@ options:
       - https://docs.vllm.ai/en/latest/features/speculative_decoding/
       - https://huggingface.co/google/gemma-4-31B-it-assistant
       - https://huggingface.co/RedHatAI/gemma-4-31B-it-speculator.eagle3
+    scopes:
+      - item: "the MTP drafter google/gemma-4-31B-it-assistant for the 31B"
+        generations: {llm-large: ["2.0"]}
+      - item: "the EAGLE-3 speculator RedHatAI/gemma-4-31B-it-speculator.eagle3 for the 31B"
+        generations: {llm-large: ["2.0"]}
+      - item: "Both drafters were trained against the base Gemma 4 31B, so measure their acceptance rate on the OTel fine-tune."
+        generations: {llm-large: ["2.0"]}
+      - item: "Keep it off the Decision slot, because vLLM does not guarantee stable log probabilities with it."
+        generations: {decision: ["2.0"]}
+      - item: "Gemma 4 26B-A4B MTP recipe (base model)"
+        generations: {decision: ["2.0"]}
     applies_when: []
     where_it_helps:
       - use_case: UC-KNOW-01
@@ -236,15 +257,28 @@ options:
     what: Stores weights and activations in FP8, about half the bf16 size, so more slots fit on one regional GPU.
     set:
       - An FP8 W8A8 build of each regional slot that needs room, made from the pinned checkpoint, registered, and pinned by digest
+      - for the 2.5 large LLM, an FP8 W8A8 build of the 30B at about 33 GB, sized from the base model's FP8 build RedHatAI/Muse-Glimmer-30B-FP8-block, which is a sizing reference and not an OTel checkpoint
+      - for the 2.0 large LLM, an FP8 W8A8 build of the 31B at about 33 GB, sized from the base model's FP8 build RedHatAI/gemma-4-31B-it-FP8-dynamic
       - W4A16 builds on Ampere GPUs
     check: Show non-inferiority against the full-precision model on the same gates before the build serves traffic.
     limits:
       - No OTel FP8 builds are published, so the operator makes them.
       - Ampere GPUs have no FP8 W8A8 support.
       - The Decision slot already ships as W4A16.
+      - Decision 2.5 ships only in bf16 and runs on strands-decider, not vLLM, so it gets no FP8 build here.
     sources:
       - https://docs.vllm.ai/en/stable/features/quantization/
+      - https://huggingface.co/RedHatAI/Muse-Glimmer-30B-FP8-block
       - https://huggingface.co/RedHatAI/gemma-4-31B-it-FP8-dynamic
+    scopes:
+      - item: "for the 2.5 large LLM, an FP8 W8A8 build of the 30B at about 33 GB, sized from the base model's FP8 build RedHatAI/Muse-Glimmer-30B-FP8-block, which is a sizing reference and not an OTel checkpoint"
+        generations: {llm-large: ["2.5"]}
+      - item: "for the 2.0 large LLM, an FP8 W8A8 build of the 31B at about 33 GB, sized from the base model's FP8 build RedHatAI/gemma-4-31B-it-FP8-dynamic"
+        generations: {llm-large: ["2.0"]}
+      - item: "The Decision slot already ships as W4A16."
+        generations: {decision: ["2.0"]}
+      - item: "Decision 2.5 ships only in bf16 and runs on strands-decider, not vLLM, so it gets no FP8 build here."
+        generations: {decision: ["2.5"]}
     # fp8_swap is "yes" when the explorer's fit rule swapped in an FP8 build for this
     # use case and setup; the explorer adds a note when the setup is still tight.
     # Reasons name the slots that get FP8 builds and leave the fit itself to the fit bar.
@@ -346,6 +380,11 @@ options:
       - Keep it off the Decision slot unless you re-run its threshold checks.
     sources:
       - https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/
+    scopes:
+      - item: "Keep it off the Decision slot unless you re-run its threshold checks."
+        generations: {decision: ["2.0"]}
+      - item: "Gemma 4 26B-A4B single-GPU recipe with FP8 KV cache"
+        generations: {decision: ["2.0"]}
     applies_when: []
     where_it_helps:
       - use_case: UC-KNOW-01
@@ -377,6 +416,9 @@ options:
       - Never on the Decision slot, because it changes the label probabilities the gate reads.
     sources:
       - https://docs.vllm.ai/en/latest/features/structured_outputs/
+    scopes:
+      - item: "Never on the Decision slot, because it changes the label probabilities the gate reads."
+        generations: {decision: ["2.0"]}
     applies_when: []
     where_it_helps:
       - use_case: UC-AGOPS-01

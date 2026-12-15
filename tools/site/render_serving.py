@@ -252,11 +252,55 @@ def _source_labels(page_text: str) -> dict[str, str]:
     return labels
 
 
+# Slot names used in scope marks, for example "(large LLM 2.0 only)".
+SCOPE_ROLE_WORDS = {
+    "llm-large": "large LLM",
+    "llm-small": "small LLM",
+    "decision": "Decision",
+    "safety": "Safety",
+    "classification": "Classification",
+    "embedding": "Embedding",
+    "reranker": "Reranker",
+}
+
+
+def scope_words(generations: dict) -> str:
+    """"(large LLM 2.0 only)" for a role -> generations scope."""
+    parts = [f"{SCOPE_ROLE_WORDS[r]} {' and '.join(gens)} only" for r, gens in generations.items()]
+    return "(" + "; ".join(parts) + ")"
+
+
+def _scopes(o: dict) -> dict[str, dict]:
+    """Scoped detail text -> its role -> generations scope. Each item must name exactly one detail."""
+    details = list(o["set"]) + list(o["limits"]) + [r["title"] for r in o.get("related") or []]
+    out = {}
+    for s in o.get("scopes") or []:
+        if details.count(s["item"]) != 1:
+            raise SystemExit(f"render_serving: option {o['id']!r} scopes {s['item']!r}, which is not one of its details")
+        out[s["item"]] = s["generations"]
+    return out
+
+
+def offered_items(o: dict, key: str, role: str, generation: str) -> list[str]:
+    """The option's set or limits entries offered for one role at one OTel generation.
+
+    An unscoped entry is always offered; a scoped one only for the roles and generations it names.
+    """
+    scopes = _scopes(o)
+    return [i for i in o[key] if i not in scopes or generation in scopes[i].get(role, [])]
+
+
+def _marked(o: dict, items: list[str]) -> list[str]:
+    scopes = _scopes(o)
+    return [f"{i} {scope_words(scopes[i])}" if i in scopes else i for i in items]
+
+
 def options_table(page_text: str, data_dir: Path = DATA_DIR) -> str:
     """The "Advanced serving options" table, one row per option in options.yaml order.
 
     Each source links with the label its row in the page's Sources table uses, so
-    every option source must also be in that table.
+    every option source must also be in that table. A detail scoped to some OTel
+    generations ends with its scope, for example "(large LLM 2.0 only)".
     """
     labels = _source_labels(page_text)
     rows = []
@@ -267,13 +311,14 @@ def options_table(page_text: str, data_dir: Path = DATA_DIR) -> str:
                 f"render_serving: option {o['id']!r} cites sources missing from the "
                 f"Sources table: {', '.join(missing)}"
             )
+        name = o["name"] + (f" {scope_words(o['generations'])}" if o.get("generations") else "")
         rows.append(
             [
-                o["name"],
+                name,
                 o["what"],
-                "; ".join(o["set"]),
+                "; ".join(_marked(o, o["set"])),
                 o["check"],
-                " ".join(o["limits"]),
+                " ".join(_marked(o, o["limits"])),
                 "; ".join(f"[{labels[u]}]({u})" for u in o["sources"]),
             ]
         )
@@ -428,7 +473,8 @@ def option_fit_table(data_dir: Path = DATA_DIR) -> str:
             if uc not in use_cases:
                 raise SystemExit(f"render_serving: option {o['id']!r} names unknown use case {uc!r}")
             title, rel = use_cases[uc]
-            rows.append([o["name"], f"[{uc} {title}](../../{rel})", fit["reason"]])
+            reason = fit["reason"] + (f" {scope_words(o['generations'])}" if o.get("generations") else "")
+            rows.append([o["name"], f"[{uc} {title}](../../{rel})", reason])
     return _table(OPTION_FIT_COLUMNS, rows)
 
 
