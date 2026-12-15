@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/reference.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/reference.schema.json",
   "title": "Reference page front matter",
   "description": "Front matter for reference pages: principles and recipes that blueprints link to. Reference pages carry no validation table.",
   "type": "object",

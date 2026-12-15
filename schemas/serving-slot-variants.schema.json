@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/serving-slot-variants.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/serving-slot-variants.schema.json",
   "title": "Serving slot variants and the sizing table",
   "description": "Source of truth for the weights of each OTel slot variant. The serving page sizing table is rendered from sizing_table.",
   "type": "object",

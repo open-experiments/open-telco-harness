@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/serving-setups.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/serving-setups.schema.json",
   "title": "Serving setup profiles",
   "description": "Hardware setup profiles for the explorer, in the shape of an inference-playbooks hardware profile.",
   "type": "object",

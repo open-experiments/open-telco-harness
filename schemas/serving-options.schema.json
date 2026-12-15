@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/serving-options.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/serving-options.schema.json",
   "title": "Advanced serving options",
   "description": "Source of truth for the serving page's Advanced serving options and Where each option helps tables, and for the explorer's applicability rules. Each option is an option to test, with sources.",
   "type": "object",

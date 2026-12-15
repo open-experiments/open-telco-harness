@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/integration-mcp-servers.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/integration-mcp-servers.schema.json",
   "title": "Shared MCP server catalog",
   "description": "Canonical telco MCP servers and their contracts. The integration page Shared MCP server catalog block is rendered from this file, one H4 per server id.",
   "type": "object",

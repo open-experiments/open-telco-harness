@@ -91,7 +91,7 @@ def test_schema_is_valid_draft_2020_12(name):
     schema = json.loads((SCHEMAS / name).read_text())
     Draft202012Validator.check_schema(schema)
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    assert schema["$id"] == f"https://otel-telco-blueprints.invalid/schemas/{name}"
+    assert schema["$id"] == f"https://open-telco-harness.invalid/schemas/{name}"
 
 
 def test_common_schema_has_no_readiness_levels():
