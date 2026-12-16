@@ -306,7 +306,7 @@ sizing_table:
   - slot: "Embedding 740M and Reranker 1B (OTel 2.5)"
     precision: "bf16"
     weights: "about 1.5 to 2.5 GB"
-    hardware_class: "Small edge GPU, or a slice of a Single large GPU; GPU only"
+    hardware_class: "Small edge GPU, or a slice of a Single large GPU; treat as GPU only until CPU serving is tested"
     variants: [embedding-740m-bf16, reranker-1b-bf16]
   - slot: "Embedding and Reranker, 0.6B to 8B (OTel 1.x)"
     precision: "bf16"

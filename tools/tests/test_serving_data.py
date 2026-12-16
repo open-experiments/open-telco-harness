@@ -437,17 +437,23 @@ def test_decision_25_block_text():
         "authentication and a request-count limit",
         DECISION_REASON,
         "--gpu-memory-utilization",
-        "MIG",
         "start Decision first",
+        "separate GPU",
+        '"Use it for local experiments only."',
+        "The operator builds, patches, and runs the server",
     ):
         assert want in text, want
+    # No MIG slice on the 96 GB regional GPU holds the 52 GB Decision 2.5.
+    assert "MIG" not in text
     assert not re.search(r"(?i)\brout(e|es|ing)\b", text)
 
 
 def test_embedding_and_reranker_25_notes():
     by_id = {b["id"]: b for b in load("flags.yaml")["per_slot"]}
     assert "bf16 on GPU; callers add the query and document prefixes" in by_id["embedding-2-5"]["note"]
-    assert "scores are sigmoid values from 0 to 1 by default" in by_id["reranker-2-5"]["note"].lower()
+    reranker = by_id["reranker-2-5"]["note"]
+    assert "vLLM's default for this one-label architecture gives sigmoid scores from 0 to 1" in reranker
+    assert "`config.json`" in reranker and "still unread" in reranker
 
 
 def test_flags_block_renders_runtime_and_notes():
@@ -462,7 +468,8 @@ def test_regional_96_decision_colocation_row():
     rows = [r for r in load("flags.yaml")["per_setup"] if r["setup"] == "regional-96"]
     row = next(r for r in rows if r.get("when_roles") == ["decision"])
     text = row["setting"] + row["value"] + row["why"]
-    assert "strands-decider" in text and "--gpu-memory-utilization" in text and "MIG" in text
+    assert "strands-decider" in text and "--gpu-memory-utilization" in text and "separate GPU" in text
+    assert "MIG" not in text
 
 
 def test_flag_block_sources_on_page():

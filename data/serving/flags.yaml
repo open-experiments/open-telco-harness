@@ -110,7 +110,7 @@ per_slot:
     roles: [decision]
     generation: "2.5"
     runtime: "strands-decider 0.4"
-    note: "The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. It runs on one GPU and cannot be split. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag: on the 96 GB regional GPU, size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory, start Decision first, or give Decision its own MIG slice where the GPU supports it."
+    note: "The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. It runs on one GPU and cannot be split. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag, so on the 96 GB regional GPU the vLLM slots share what Decision's weights (about 52 GB) and its working memory leave: start Decision first and size their `--gpu-memory-utilization` shares to fit, or give Decision a separate GPU when the other slots don't fit. The operator builds, patches, and runs the server, because its docs say \"Use it for local experiments only.\""
     sources:
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B
       - https://github.com/strands-labs/strands-decider/tree/v0.4.0
@@ -180,7 +180,7 @@ per_slot:
     roles: [reranker]
     generation: "2.5"
     runtime: "vLLM, loading the repository's model code with `--trust-remote-code`"
-    note: "Scores are sigmoid values from 0 to 1 by default; a request that sends `use_activation: false` gets raw logits instead. Review the repository's model code at the pinned revision before you serve it."
+    note: "vLLM's default for this one-label architecture gives sigmoid scores from 0 to 1; a request that sends `use_activation: false` gets raw logits instead. The OTel `config.json`, which can change this through `problem_type`, is gated and still unread. Review the repository's model code at the pinned revision before you serve it."
     sources:
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B
       - https://docs.vllm.ai/en/latest/models/pooling_models/scoring/
@@ -375,8 +375,8 @@ per_setup:
     source: "https://docs.vllm.ai/en/latest/configuration/engine_args/"
   - setup: regional-96
     setting: "Decision beside the vLLM slots"
-    value: "Start Decision first; size the vLLM shares around it, or give it a MIG slice"
-    why: "strands-decider has no GPU memory share flag, so size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory and start Decision first, or give Decision its own MIG slice where the GPU supports it."
+    value: "Start Decision first and size the vLLM shares around it, or give it a separate GPU"
+    why: "strands-decider has no GPU memory share flag. Its weights (about 52 GB) plus its working memory leave less than 44 GB for every other slot's weights and KV cache, so start Decision first and size the vLLM slots' `--gpu-memory-utilization` shares to fit what is left. If the site's other slots don't fit, give Decision a separate GPU."
     when_batch: null
     when_roles: [decision]
     when_generations: {decision: ["2.5"]}

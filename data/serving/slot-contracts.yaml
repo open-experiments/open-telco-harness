@@ -531,7 +531,7 @@ contracts:
       - about: parity
         note: "Whether vLLM and sentence-transformers return the same vectors for the same text."
       - about: cpu
-        note: "Whether vLLM serves this model on CPU."
+        note: "Whether vLLM serves this model on CPU; until that is tested, treat it as GPU only."
       - about: prompts
         note: "The OTel copy of `config_sentence_transformers.json`, which is gated; the prefixes follow the card."
     sources:
@@ -577,7 +577,7 @@ contracts:
       - about: serving
         note: "Serve with --trust-remote-code and --chat-template set to vLLM's nemotron-rerank.jinja score template, at a pinned revision."
       - about: scores
-        note: "relevance_score is sigmoid(logit), between 0 and 1, by default; the ranking order is the same as with raw logits."
+        note: "relevance_score is sigmoid(logit), between 0 and 1, by vLLM's default for a one-label head; the ranking order is the same as with raw logits."
     open:
       - about: scores
         note: "The OTel `config.json` is gated; if it sets `problem_type` to `regression`, scores are raw model outputs outside the 0 to 1 range."
