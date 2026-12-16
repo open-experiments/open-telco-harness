@@ -37,7 +37,10 @@ The architecture also maps onto the 13-component agent blueprint table as number
 
 ## What's ready today and what you build
 
-- **Models:** recipes pin OTel 2.0 checkpoints by revision. [PB-01](../platform/intake-model-selection/README.md) defines the intake path to swap in OTel 2.5 and later releases.
+- **Models:** recipes pin OTel 2.5 checkpoints by revision for the large LLM, Decision, Embedding, and Reranker. Safety, Classification, and the small LLMs have no 2.5 model, so they stay on 1.x.
+- **Hardware fallbacks:** a setup that can't hold a 2.5 model keeps the older one. The regional 96 GB and core setups run Decision 2.5, and the 48 GB setups keep Decision 2.0. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. Far-edge CPU sites keep Embedding and Reranker 1.x.
+- **Model evaluation:** the SFT card quotes one result, "GSM8K accuracy is 4.8 points below the base model." ([SFT card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint)). No other 2.5 evaluation results are published.
+- **Model changes:** the [Moving to OTel 2.5](../architecture/moving-to-otel-2-5.md) page lists what changes per slot and what you must do. [PB-01](../platform/intake-model-selection/README.md) defines the intake path for later releases.
 - **Language:** recipes cover English only.
 - **Evidence:** designs and sourced recipes, plus one [offline replay of the closed-loop gate](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) that uses no model. No OTel model has been evaluated live in these loops yet.
 - **Products and builds:** the Red Hat products each page names fill roles, and you can replace any of them. You build the evidence writer and evidence store, the capability register, stateful mocks, your label taxonomies, and your golden sets ([PB-11](../platform/bring-your-own-data/README.md)).
