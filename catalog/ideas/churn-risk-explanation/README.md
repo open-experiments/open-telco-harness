@@ -108,7 +108,19 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The model scores this customer high mainly because the contract ends within 30 days [A1] and there were three or more network complaints in 90 days [A2]; falling data use adds a little [A3]."}}]}
     ```
 
-2. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited facts, not the explanation. No abstain phrase, so the text is discarded.
+2. **Explain in depth.** `llm`: `POST /v1/chat/completions` with step 1's messages in its place, on an "explain in depth" request or a small-LLM failure; here the analyst asked for depth. `message.reasoning` is never shown, parsed, or sent to Safety or the gate.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
+     "messages": [{"role": "system", "content": "Explain the churn model's output to a retention analyst. Use only the facts. Do not compute or change any score. Cite each claim as [A1]-[A3]."},
+                  {"role": "user", "content": "Churn score 0.78 from the operator's model.\n[A1] Contract ends within 30 days (adds 0.21).\n[A2] Three or more network complaints in 90 days (adds 0.17).\n[A3] Data usage falling (adds 0.08)."}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The model's score rests mostly on two facts. The contract ends within 30 days, the largest contribution [A1], and the customer made three or more network complaints in 90 days [A2]. Falling data use adds a smaller share [A3]."}}]}
+    ```
+
+3. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited facts, not the explanation. No abstain phrase, so the text is discarded.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -123,7 +135,7 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 ### Safety valves
 
-- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case.
+- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a `finish_reason` other than `stop`, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case.
 - A lawful-basis result other than `granted`, or a recorded objection or suppression, stops the flow before any model call. The LLM never scores.
 - Every request is decided by rule, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out: NOTIFY for a case note, and REVIEW for an offer. The ceiling and the approver catch a wrong offer.
 

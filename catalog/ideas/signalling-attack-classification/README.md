@@ -82,7 +82,7 @@ Flag `sig-7724` shows one roaming-partner AMF reading access and mobility data f
 
 ### Model call
 
-Each flag makes three model calls: one Classification call, one LLM call, and one Safety call, each on the same typed field set. Classification, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM fallback in the core pool.
+Each flag makes three model calls, four on fallback: one Classification call, one LLM call, and one Safety call, each on the same typed field set. Classification, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM fallback in the core pool.
 
 1. **Label the record.** `classification`: `POST /classify`, on the typed record rendered as one line.
 
@@ -106,7 +106,19 @@ Each flag makes three model calls: one Classification call, one LLM call, and on
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Rule sdm-burst fired: one roaming-partner AMF read access and mobility data for 452 subscribers in 60 s over N32, 410 requests above the partner's usual rate (rule, service, origin, counts, rate delta)."}}]}
     ```
 
-3. **Check the evidence.** `safety`: `POST /v1/completions`, with the typed record lines as contexts.
+3. **Explain on fallback.** `llm`: `POST /v1/chat/completions` with step 2's messages in its place, when the small LLM fails or times out. `message.reasoning` is never shown, parsed, or sent to Safety.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
+     "messages": [{"role": "system", "content": "Explain the label using only the fields given. Cite each field you use."},
+                  {"role": "user", "content": "Flag sig-7724. Label: subscriber-data-harvesting (0.77). Fields: interface n32-f; rule sdm-burst; consumer AMF; service Nudm_SubscriberDataManagement GET /{ue}/am-data; origin roaming-partner; requests 480 in 60 s; partner rate delta +410; subscriber handles 452."}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "Rule sdm-burst fired on interface n32-f: a roaming-partner AMF read access and mobility data for 452 subscriber handles, with 480 requests in 60 s, 410 above the partner's usual rate (rule, interface, consumer, service, origin, counts, rate delta)."}}]}
+    ```
+
+4. **Check the evidence.** `safety`: `POST /v1/completions`, with the typed record lines as contexts.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -122,7 +134,7 @@ Each flag makes three model calls: one Classification call, one LLM call, and on
 ### Safety valves
 
 - Inform only: every outcome is LOOK. There is no write tool, no notification tool, and no Decision slot.
-- The pipeline runs the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) on every explanation; empty output or a timeout is also an abstain. Safety checks evidence sufficiency, not fidelity, so the view always shows the typed fields beside the explanation, and the golden set measures groundedness offline.
+- The pipeline runs the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) on every explanation; empty output, a `finish_reason` other than `stop`, or a timeout is also an abstain. Safety checks evidence sufficiency, not fidelity, so the view always shows the typed fields beside the explanation, and the golden set measures groundedness offline.
 - A record that can't be read or fails the schema reaches no model, and the flag is listed as not classified.
 - Only handles reach a model; the handle map stays in the flagged-record store under your security team's access rules. Security records keep their own path and retention: the pipeline reads them in place and stores only typed results and labels.
 

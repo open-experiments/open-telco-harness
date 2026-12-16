@@ -902,7 +902,7 @@ from tools.tests.conftest import read_page, use_case_pages  # noqa: E402
 
 CATALOG_PAGES = use_case_pages()
 EXPECTED_PAGES = 29
-EXPECTED_REQUESTS = 121  # plan-01 snapshot: 122 Model call objects carry model; one is a response
+EXPECTED_REQUESTS = 126  # 121 before the five shown large-LLM requests were added
 
 
 def _slug(path) -> str:
@@ -1401,16 +1401,14 @@ def test_option_probs_no_letters():
 # ---- placed roles show a request ----
 
 WR03 = {
-    "broadband-digital-troubleshooting", "camara-care-diagnostics", "churn-risk-explanation",
     "grounded-knowledge-assistant", "oran-ric-xapp-assistant", "ran-core-code-assistant",
-    "revenue-assurance-triage", "signalling-attack-classification", "spec-summarisation",
-    "oss-bss-architecture-guidance",
+    "spec-summarisation", "oss-bss-architecture-guidance",
 }  # fmt: skip
 
 
 def test_placed_role_pending_is_wr03_only():
     assert isinstance(sc.PLACED_ROLE_PENDING, frozenset)
-    assert sc.PLACED_ROLE_PENDING <= WR03
+    assert sc.PLACED_ROLE_PENDING == WR03
 
 
 def test_bite_placed_role_without_request(tmp_path):

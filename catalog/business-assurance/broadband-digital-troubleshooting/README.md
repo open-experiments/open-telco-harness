@@ -86,7 +86,7 @@ In `case-8862`, the line is fine, but the 2.4 GHz radio of `gw-4417` is 87 perce
 
 ### Model call
 
-Each suggestion makes four model calls, five on small-LLM fallback. A channel change adds one Safety and one Decision call per request, and a `write_high` reboot one Safety call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with replicas reserved for the gate job.
+Each suggestion makes four model calls, five on small-LLM fallback. A channel change adds one Safety and one Decision call per request, and a `write_high` reboot one Safety call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with gate-job replicas reserved.
 
 1. **Embed the query.** `embedding`: `POST /v1/embeddings` with the query prefix; articles carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
@@ -108,7 +108,7 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
     {"results": [{"index": 0, "relevance_score": 0.91}, {"index": 1, "relevance_score": 0.52}]}
     ```
 
-3. **Draft the suggestion.** `llm`: `POST /v1/chat/completions`, with `messages`, `temperature`, `max_tokens`, and no `tools`.
+3. **Draft the suggestion.** `llm`: `POST /v1/chat/completions`, with no `tools`.
 
     ```json
     {"model": "otel-llm-small", "temperature": 0, "max_tokens": 200,
@@ -120,7 +120,21 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The line is healthy [D1]. The 2.4 GHz radio is busy on a crowded channel with automatic selection off [D2][D3]. Propose turning on automatic channel selection [P1]."}}]}
     ```
 
-4. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt`. The gate job sends the hash-checked records of `call-71` and `call-72`. No abstain phrase, so the text is discarded.
+4. **Draft in depth.** `llm`: `POST /v1/chat/completions` with step 3's messages in its place, on "explain in depth" or a small-LLM failure. `message.reasoning` is never shown, parsed, or sent to Safety or the gate.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
+     "messages": [{"role": "system", "content": "Suggest the next step to a care agent. Use only the findings and passages. Cite each claim as [D1]-[D3] or [P1]-[P2]."},
+                  {"role": "user", "content": "Question: Wi-Fi slow in the evenings, line is fine\n\n[D1] Line up at 0.98 of the plan rate.\n[D2] 2.4 GHz radio on channel 6, automatic channel selection off, 87 percent busy.\n[D3] 7 neighbouring networks on channel 6, strongest -48 dBm.\n[P1] Care article ca-431: Congested 2.4 GHz channel …\n[P2] Care article ca-402: Weak signal in far rooms …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The line is healthy [D1]. The 2.4 GHz radio is congested on channel 6, with seven neighbouring networks on that channel and automatic selection off [D2][D3]. Automatic channel selection addresses this congestion [P1]; the weak-signal article does not fit this case, because the line and signal are fine [P2]."}}]}
+    ```
+
+    The runtime's Safety check on the cited lines follows; step 5 shows the gate job's later check on the proposal.
+
+5. **Check the proposal's evidence.** `safety`: `POST /v1/completions`, with the card `prompt`. The gate job sends the hash-checked records of `call-71` and `call-72`. No abstain phrase, so the text is discarded.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -133,7 +147,7 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 
     On a `pending` scan, "I do not have enough information based on the provided context to answer your question." would mean STOP.
 
-5. **Label the channel change.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+6. **Label the channel change.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
     {"state": {"evidence": {"band": "2.4GHz", "channel": 6, "auto_channel": false, "utilisation_pct": 87, "neighbours_same_channel": 7, "gateway_online": true},
@@ -161,7 +175,7 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 
 ### Safety valves
 
-- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, an error, a timeout, or an over-length prompt withholds the suggestion, or stops the request and notifies the case.
+- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a `finish_reason` other than `stop`, an error, a timeout, or an over-length prompt withholds the suggestion, or stops the request and notifies the case.
 - No `granted` lawful-basis result means no read, and STOP with no Decision call. A failed service shows or proposes nothing.
 - Safety checks the evidence, not the fix. The ceiling, Decision, typed parameters, the approver, and the re-check catch a bad fix.
 
@@ -198,11 +212,11 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 ## What you need
 
 - [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
-- [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), and quality operations ([PB-09](../../../platform/quality-operations/README.md))
+- [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Consent: consent or another lawful basis your data protection officer records, mapped to the [PB-10 privacy map](../../../platform/compliance-operating-model/README.md#privacy-map-for-gdpr-and-eprivacy)
 - [ ] Corpora: a usage-rights entry per care article set in the [PB-05 corpus register](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)
-- [ ] Embedding revision: a new checkpoint forces a re-index, so record it with the index
-- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Embedding revision: record it with the index
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm ([card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)). The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
@@ -329,5 +343,4 @@ Apply these steps in order, in the shadow stage first.
 - It reads diagnostics only after a recorded lawful basis, and draws no legal conclusion on which one holds.
 - A fault no registered care article covers ends in an abstention.
 - The Decision confidence floor needs calibration on your cases.
-- The neighbour scan runs only on gateway models you lab-test, and may not finish within the call.
 - The cards' evaluation covers English only; other languages need their own evaluation.

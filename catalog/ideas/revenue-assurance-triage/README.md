@@ -83,13 +83,13 @@ Case `case-9024` scores 0.72 in the premium-rate spike category, with 412 premiu
 ### Preparation
 
 - Only typed fields reach a model: the score, your category, reason codes, and aggregates such as usage by type, rated amounts and amounts not yet billed, premium-rate destinations by range class, and the change against the subscriber's own baseline. Unknown values become `other`.
-- Call records never reach a model. The billing tool keeps only allow-listed usage characteristics and drops the related party; phone numbers, IMSI, IMEI, account numbers, names, addresses, called numbers, cell locations, and analyst notes never reach a model.
+- The billing tool keeps only allow-listed usage characteristics and drops the related party; call records, phone numbers, IMSI, IMEI, account numbers, names, addresses, called numbers, cell locations, and analyst notes never reach a model.
 
 ### Model call
 
 Each explanation makes two model calls, three on small-LLM fallback, and no Decision call. An escalation or a clear adds one Safety and one Decision call per request in the gate job, and a note, a charge hold, or an account bar one Safety call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), below network closed-loop calls.
 
-1. **Explain the flag.** `llm`: `POST /v1/chat/completions`, with `messages`, `temperature`, `max_tokens`, and no `tools`, over the detection and billing tool result.
+1. **Explain the flag.** `llm`: `POST /v1/chat/completions`, with no `tools`, over the detection and billing tool result.
 
     ```json
     {"role": "tool", "tool_call_id": "call-91", "content": "{\"case_ref\": \"case-9024\", \"subscriber_ref\": \"sub-5512\", \"detection_score\": 0.72, \"category\": \"premium_rate_spike\", \"reason_codes\": [\"PRS_VOLUME\", \"NIGHT_PATTERN\"], \"premium_rate_minutes_7d\": 412, \"baseline_premium_rate_minutes_7d\": 6, \"unbilled_amount\": 318.40}"}
@@ -105,7 +105,19 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The model flags a premium-rate spike: 412 minutes in 7 days against a usual 6 [R1], with a night-time pattern flagged [R2], and 318.40 not yet billed [R3]."}}]}
     ```
 
-2. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited facts, not the explanation. No abstain phrase, so the text is discarded.
+2. **Explain on fallback.** `llm`: `POST /v1/chat/completions` with step 1's messages in its place, on "explain in depth" or a small-LLM error, timeout, or empty reply; here the reply was empty. `message.reasoning` is never shown, parsed, or sent to Safety or the gate.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
+     "messages": [{"role": "system", "content": "Explain the detection model's flag to an analyst. Use only the facts. Do not score the case or say fraud occurred. Cite each claim as [R1]-[R3]."},
+                  {"role": "user", "content": "Detection score 0.72, category premium-rate spike.\n[R1] 412 premium-rate minutes in 7 days against a baseline of 6.\n[R2] Reason codes: premium-rate volume, night-time pattern.\n[R3] Unbilled amount 318.40."}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The detection model flags a premium-rate spike: 412 premium-rate minutes in 7 days against a baseline of 6 [R1], with premium-rate volume and night-time pattern reason codes [R2], and 318.40 not yet billed [R3]."}}]}
+    ```
+
+3. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited facts, not the explanation. No abstain phrase, so the text is discarded.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -118,7 +130,7 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
     An output of "I do not have enough information based on the provided context to answer your question." would withhold the explanation.
 
-3. **Label the escalation.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a State the gate job builds from the verified `call-91` record. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+4. **Label the escalation.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a State the gate job builds from the verified `call-91` record. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
     {"state": {"evidence": {"category": "premium_rate_spike", "detection_score": 0.72, "reason_codes": ["PRS_VOLUME", "NIGHT_PATTERN"], "existing_bar": false},
@@ -137,7 +149,7 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 ### Safety valves
 
-- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case. A Safety abstain never triggers the large LLM fallback.
+- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a `finish_reason` other than `stop`, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case. A Safety abstain never triggers the large LLM fallback.
 - A clear proposed above your clear ceiling is STOP, with no Decision call. The gate job reads the score from its own verified record, never from the request.
 - Safety checks the evidence, not the proposal. The ceiling, the Decision label, typed request fields, and the approver catch a wrong hold or clear.
 
@@ -171,12 +183,12 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 ## What you need
 
 - [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
-- [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
+- [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Detection model: your own fraud or revenue assurance model scores every case and runs as a tool; the LLM explains its output and never computes a score
 - [ ] Integrations: read-only tools for the detection model and billing records through the MCP gateway, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
 - [ ] Controls: your own leakage and fraud categories; this entry cites no industry framework
 - [ ] Privacy: the [PB-10 privacy map](../../../platform/compliance-operating-model/README.md#privacy-map-for-gdpr-and-eprivacy) for the subscriber billing data the tools read
-- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm ([card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)). The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Placement: the regional site runs Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the small LLM and the Safety slot with their own pinned revisions and no tool-calling flags.
@@ -223,7 +235,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 ## Governance
 
-Each action request passes the [decision gate](../../../architecture/decision-gate.md), and the outcome never exceeds the policy ceiling for its class.
+Each action request passes the [decision gate](../../../architecture/decision-gate.md).
 The outcome is the lower of the model label and the policy ceiling for the capability and risk class, so it never exceeds either. A STOP label forces STOP at every stage.
 Every action class begins at the shadow stage, where the outcome is LOOK. A confirmed false ACT drops the use case and its action class back one stage, as [PB-06](../../../platform/safety-autonomy-gating/README.md#staged-autonomy) sets out.
 

@@ -1059,14 +1059,9 @@ _UNMATCHED = object()
 # flow already describes; emptied by those page edits, then removed.
 PLACED_ROLE_PENDING = frozenset(
     {
-        "broadband-digital-troubleshooting",
-        "camara-care-diagnostics",
-        "churn-risk-explanation",
         "grounded-knowledge-assistant",
         "oran-ric-xapp-assistant",
         "ran-core-code-assistant",
-        "revenue-assurance-triage",
-        "signalling-attack-classification",
         "spec-summarisation",
         "oss-bss-architecture-guidance",
     }

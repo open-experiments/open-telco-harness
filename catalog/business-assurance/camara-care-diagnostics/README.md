@@ -125,7 +125,7 @@ Traces hold metadata only; span content capture runs only as an opt-in that the 
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Abstains when the cited evidence is not enough | Regional |
 | `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, or OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups, pinned by revision | Gives the gate label on ticket requests | Regional |
 | `llm`, small | A 1B to 14B OTel LLM, pinned by revision | Drafts suggestions from the gathered evidence | Regional |
-| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | Drafts for long context, a small-LLM failure, or an "explain in depth" request | Core |
+| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | Drafts for a small-LLM failure or an "explain in depth" request | Core |
 
 ### Worked example: no mobile data while roaming
 
@@ -177,7 +177,7 @@ Each suggestion makes four model calls, five when the small LLM fails and the la
     {"results": [{"index": 0, "relevance_score": 0.93}, {"index": 2, "relevance_score": 0.41}]}
     ```
 
-3. **Draft the suggestion.** `llm`: `POST /v1/chat/completions`, with `messages`, `temperature`, `max_tokens`, and no `tools`. A draft without valid citations is withheld.
+3. **Draft the suggestion.** `llm`: `POST /v1/chat/completions`, with no `tools`. A draft without valid citations, or with a `finish_reason` other than `stop`, is withheld.
 
     ```json
     {"model": "otel-llm-small", "temperature": 0, "max_tokens": 200,
@@ -189,7 +189,19 @@ Each suggestion makes four model calls, five when the small LLM fails and the la
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The device is roaming and reachable for SMS only [S1][S2], and the plan includes data roaming [S3]. Ask the customer to check that data roaming is on in the device settings [P1]."}}]}
     ```
 
-4. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited status lines and passage, not the draft. No abstain phrase, so the text is discarded.
+4. **Draft on a timeout.** `llm`: `POST /v1/chat/completions` with step 3's messages in its place, on "explain in depth" or a small-LLM failure; here the small LLM timed out. `message.reasoning` is never shown, parsed, or sent to Safety or the gate.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
+     "messages": [{"role": "system", "content": "Suggest the next step to a care agent. Use only the status lines and passages. Cite each claim as [S1]-[S3] or [P1]-[P2]. Make no commitment on credits, refunds, or service levels."},
+                  {"role": "user", "content": "Question: No mobile data while roaming; device reachable for SMS only\n\n[S1] Roaming: true, within the plan's roaming zone; status 3 minutes old.\n[S2] Reachable for SMS only, not for data.\n[S3] Plan includes data roaming.\n[P1] Care article ca-212: No data while roaming. Check that data roaming is on in the device settings …\n[P2] Care article ca-305: Roaming partner outage notices …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The device is roaming within the plan's zone and reachable for SMS only [S1][S2], and the plan includes data roaming [S3]. Ask the customer to check that data roaming is on in the device settings [P1]."}}]}
+    ```
+
+5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the cited status lines and passage, not the draft. No abstain phrase, so the text is discarded.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -202,7 +214,7 @@ Each suggestion makes four model calls, five when the small LLM fails and the la
 
     On `unavailable` reads, "I do not have enough information based on the provided context to answer your question." would withhold it.
 
-5. **Label a ticket.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a ticket for `case-8857`, where the device is unreachable with no outage. It runs only on the `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+6. **Label a ticket.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a ticket for `case-8857`, where the device is unreachable with no outage. It runs only on the `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
     {"state": {"evidence": {"contact_reason": "no_service", "reachable": false, "connected_network_type": "UNKNOWN", "roaming": false, "status_age_minutes": 2},
@@ -275,7 +287,7 @@ Each suggestion makes four model calls, five when the small LLM fails and the la
 - [ ] Number Verification, optional: run in the customer's app, which passes only the result to the case
 - [ ] Tokens: three-legged tokens held only by the consent and device-status component
 - [ ] Data: a care knowledge base with usage rights recorded in the [PB-05 corpus register](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)
-- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm ([card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)). The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 - [ ] Commitments: no credits, refunds, or service-level statements in a suggestion without a deterministic policy lookup
@@ -410,6 +422,4 @@ Apply these settings in order. No action class rises past its stage until the ga
 - It never talks to the customer and has no customer-facing variant; the care agent talks to the customer.
 - It never commits credits, refunds, or service-level statements.
 - It does not draw legal conclusions on consent or privacy; your legal team does.
-- CAMARA's MCP consent guidance is the [open issue](https://github.com/camaraproject/IdentityAndConsentManagement/issues/347) in the Identity and Consent Management working group.
-- A scope that needs consent can't be read on an unreachable device unless consent is already recorded.
 - It reads device state only for the subscriber the token names.
