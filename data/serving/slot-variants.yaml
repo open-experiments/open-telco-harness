@@ -94,7 +94,7 @@ variants:
     checkpoint: "OTel-2.5-Decison-26B-A4B"
     model_card: "https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B"
     red_hat_build: null
-    note: "Ships in bf16 and runs on one GPU; it cannot be split across GPUs. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+    note: "Ships in bf16. The Decision 2.5 card says it can't be split across GPUs; the strands-decider v0.4.0 docs say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
   - id: decision-26b-a4b-w4a16
     role: decision
     generation: "2.0"
@@ -281,7 +281,7 @@ sizing_table:
   - slot: "Decision 26B-A4B (OTel 2.5)"
     precision: "bf16"
     weights: "about 52 GB"
-    hardware_class: "Single large GPU (about 80 GB or more), or the 96 GB regional GPU; it cannot be split across GPUs"
+    hardware_class: "Single large GPU (about 80 GB or more), or the 96 GB regional GPU; the card says it can't be split across GPUs"
     variants: [decision-26b-a4b-bf16]
   - slot: "Decision 26B-A4B (OTel 2.0)"
     precision: "W4A16"

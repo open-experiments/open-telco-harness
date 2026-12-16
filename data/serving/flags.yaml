@@ -110,10 +110,11 @@ per_slot:
     roles: [decision]
     generation: "2.5"
     runtime: "strands-decider 0.4"
-    note: "The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. It runs on one GPU and cannot be split. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag, so on the 96 GB regional GPU the vLLM slots share what Decision's weights (about 52 GB) and its working memory leave: start Decision first and size their `--gpu-memory-utilization` shares to fit, or give Decision a separate GPU when the other slots don't fit. The operator builds, patches, and runs the server, because its docs say \"Use it for local experiments only.\""
+    note: "The server binds to loopback by default and has no authentication of its own. Put it behind the AI gateway on its own path, `/v1/systemone`, with authentication and a request-count limit; token limits do not work, because it reports no total token count. Expose `/v1/systemone` and `/health` only, never `/invocations`. The Decision 2.5 card says it can't be split across GPUs; the strands-decider v0.4.0 docs say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. strands-decider has no GPU memory share flag, so on the 96 GB regional GPU the vLLM slots share what Decision's weights (about 52 GB) and its working memory leave: start Decision first and size their `--gpu-memory-utilization` shares to fit, or give Decision a separate GPU when the other slots don't fit. Set `--max-concurrency` from your load test: the server docs warn that without it a burst of large requests can run the GPU out of memory. The operator builds, patches, and runs the server, because its docs say \"Use it for local experiments only.\""
     sources:
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B
       - https://github.com/strands-labs/strands-decider/tree/v0.4.0
+      - https://github.com/strands-labs/strands-decider/blob/v0.4.0/docs/inference.md
     lines:
       - args:
           - flag: "--revision"
@@ -134,7 +135,7 @@ per_slot:
       - args:
           - flag: "--max-concurrency"
             value: "<n>"
-            why: "Sets how many requests run at once; the rest wait in a queue. The default for these checkpoints is 1."
+            why: "Sets how many requests run at once; the rest wait in a queue. The server docs warn that without it a burst of large requests can run the GPU out of memory, so set n from your load test."
           - flag: "--queue-timeout"
             value: "<seconds>"
             why: "Sets how long a request waits before the server answers 503 (60 seconds by default); the gate treats that as a missing answer and returns STOP."

@@ -318,7 +318,14 @@ def test_serving_25_silent_failures():
 def test_serving_25_hardware_prerequisites():
     table = table_with_header(SERVING, "Reference design", ["Prerequisite", "Source"])
     text = _table_text(table[1:])
-    for want in ("never plain vLLM", "golden vectors", "one GPU", "Reasoning strength"):
+    for want in (
+        "never plain vLLM",
+        "golden vectors",
+        "can't be split across GPUs",
+        "four 48 GB L40S GPUs",
+        "this project has tested neither",
+        "Reasoning strength",
+    ):
         assert want in text, want
     assert "answer as OTel 2.0" not in text or "2.0 LLM" in text
 

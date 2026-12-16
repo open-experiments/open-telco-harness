@@ -275,3 +275,38 @@ def test_placement_page_follows_the_fallback():
     assert "regional-80" not in text
     assert "Decision 2.5" in text and "Decision 2.0" in text
     assert "second GPU" in text
+
+
+# Every page that states the Decision 2.5 split limit cites both sources
+# (the card and the strands-decider v0.4.0 docs) and says neither is tested here.
+SPLIT_PAGES = [
+    "architecture/moving-to-otel-2-5.md",
+    "architecture/placement.md",
+    "platform/intake-model-selection/README.md",
+    "platform/serving-routing-placement/README.md",
+    "data/serving/flags.yaml",
+    "data/serving/slot-variants.yaml",
+    "data/serving/slot-contracts.yaml",
+]
+
+
+@pytest.mark.parametrize("rel", SPLIT_PAGES)
+def test_decision_split_cites_both_sources(rel):
+    text = re.sub(r"\s+", " ", (REPO_ROOT / rel).read_text(encoding="utf-8"))
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    assert "cannot be split" not in text
+    for want in (
+        "card says it can't be split across GPUs",
+        "`--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each)",
+        "this project has tested neither",
+    ):
+        assert want in text, (rel, want)
+
+
+def test_decision_max_concurrency_warning():
+    text = (REPO_ROOT / "data/serving/flags.yaml").read_text(encoding="utf-8")
+    block = text.split("id: decision-2-5", 1)[1].split("\n  - id:", 1)[0]
+    assert "--max-concurrency" in block
+    assert "a burst of large requests can run the GPU out of memory" in block
+    assert "load test" in block
+    assert "docs/inference.md" in block

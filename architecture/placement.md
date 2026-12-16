@@ -47,7 +47,7 @@ Models and adapters reach edge sites through OpenShift GitOps and Red Hat Advanc
 
 ### Decision generation by setup
 
-The regional 96 GB setup and the core pools run Decision 2.5 ([Decision 2.5 card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)). The regional setups with one or two 48 GB GPUs run Decision 2.0. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+The regional 96 GB setup and the core pools run Decision 2.5 ([Decision 2.5 card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)). The regional setups with one or two 48 GB GPUs run Decision 2.0. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. The [Decision 2.5 card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) says it can't be split across GPUs; the [strands-decider v0.4.0 docs](https://github.com/strands-labs/strands-decider/blob/v0.4.0/docs/inference.md) say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither.
 A page that also puts the large LLM on the regional GPU, such as [alarm triage](../catalog/network-operations/alarm-triage-adaptation/README.md), needs a second GPU there, or stays on Decision 2.0. The far edge keeps its current models. [Moving to OTel 2.5](moving-to-otel-2-5.md) covers the other slots.
 
 ### Far edge on CPU only
