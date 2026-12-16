@@ -33,7 +33,7 @@ card:
   audience: "Operations engineers and support staff who ask standards and runbook questions"
   measures: ["Time to a cited answer", "Share of answers reviewers accept"]
   risk: "A weak answer could mislead an engineer, so it cites sources or declines to answer."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: answers don't need to come from the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}
@@ -74,17 +74,17 @@ flowchart TD
 
 1. An engineer asks a question. The front door checks identity and the team's token limit, and the input guardrails screen out identifiers and pasted log lines.
 2. Retrieval searches only the registered corpora the engineer may read. Embedding and keyword search find candidates, and the Reranker keeps the best three.
-3. A fixed rule table picks the small LLM or the 31B. No request carries tools.
+3. A fixed rule table picks the small LLM or the large LLM. No request carries tools.
 4. The LLM drafts an answer from the three passages and cites each claim. A draft with no citation, or one citing a passage it wasn't given, is withheld.
 5. Safety checks whether the cited passages are enough evidence for the question. On an abstain, the engineer sees what was searched instead of the draft.
 6. Output guardrails screen the answer, and each step writes to the trace, as [PB-09](../../../platform/quality-operations/README.md) sets out.
 
 | Rule | Route |
 |---|---|
-| The caller sends `mode: "explain"` | 31B at the core |
-| The top three passages come from two or more registered corpora | 31B at the core |
+| The caller sends `mode: "explain"` | Large LLM at the core |
+| The top three passages come from two or more registered corpora | Large LLM at the core |
 | Otherwise (`mode: "lookup"`, one corpus) | Small LLM at the regional site |
-| The small LLM fails or times out | 31B at the core |
+| The small LLM fails or times out | Large LLM at the core |
 
 No step changes the network, so the autonomy ceiling is inform and every outcome is LOOK at every stage of [PB-06](../../../platform/safety-autonomy-gating/README.md#staged-autonomy). The rollout still moves in stages: first the shadow stage beside your engineers, then live use.
 
@@ -92,11 +92,11 @@ No step changes the network, so the autonomy ceiling is inform and every outcome
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `embedding` | OTel-Embedding-600M or OTel-Embedding-8B, pinned by revision | Turns passages and queries into vectors | Regional |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Keeps the best three passages | Regional |
+| `embedding` | OTel-2.5-Embedding-740M, pinned by revision | Turns passages and queries into vectors | Regional |
+| `reranker` | OTel-2.5-Reranker-1B, pinned by revision | Keeps the best three passages | Regional |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Abstains when the cited passages don't support an answer | Regional |
 | `llm`, small | OTel-LLM-4B-IT, pinned by revision | Drafts answers to `lookup` questions from one corpus | Regional |
-| `llm`, large | OTel-2.0-LLM-31B-IT, pinned by revision | Drafts the answers the rule table sends up | Core |
+| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | Drafts the answers the rule table sends up | Core |
 
 ### Worked example: a timer question on RRC re-establishment
 
@@ -128,29 +128,29 @@ The indexing path runs as a batch job and reads only the object store. The quest
 
 ### Model call
 
-Each question makes four model calls, five when the small LLM fails and the 31B takes over, and no Decision call. Re-indexing makes one Embedding call per batch of up to 1,024 chunks, in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools).
+Each question makes four model calls, five when the small LLM fails and the large LLM takes over, and no Decision call. Re-indexing makes one Embedding call per batch of up to 1,024 chunks, in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools).
 
-1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`. Documents get no instruction.
+1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, each chunk with the document prefix ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["TS 38.331 v19.4.0, clause 5.3.7, Initiation: The UE starts timer T311 when it initiates the RRC re-establishment procedure …", "Runbook rb-ran-117, section 4: Radio link failure triage …"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["title: TS 38.331 v19.4.0, clause 5.3.7 | text: Initiation: The UE starts timer T311 when it initiates the RRC re-establishment procedure …", "title: Runbook rb-ran-117, section 4 | text: Radio link failure triage …"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0213, -0.0087, 0.0441]}, {"index": 1, "embedding": [-0.0105, 0.0322, 0.0019]}]}
     ```
 
-2. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the same revision. The knowledge service checks that the index has that revision, then filters by the caller's groups and release 19.
+2. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the same revision and the query prefix. The knowledge service checks that the index has that revision, then filters by the caller's groups and release 19.
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["Which timers govern RRC re-establishment in Release 19?"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: Which timers govern RRC re-establishment in Release 19?"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0198, -0.0112, 0.0407]}]}
     ```
 
-3. **Rerank the candidates.** `reranker`: `POST /rerank`, with `model`, `query`, `documents`, and `top_n`. All three passages come from one corpus and the mode is `lookup`, so the rule table picks the small LLM.
+3. **Rerank the candidates.** `reranker`: `POST /rerank`. All three passages come from one corpus and the mode is `lookup`, so the rule table picks the small LLM.
 
     ```json
     {"model": "otel-reranker", "query": "Which timers govern RRC re-establishment in Release 19?", "documents": ["TS 38.331 v19.4.0, clause 5.3.7, Initiation: … starts timer T311 …", "TS 38.331 v19.4.0, clause 5.3.7, RRCReestablishmentRequest: … starts timer T301 …", "Runbook rb-ran-117, section 4: …", "TS 38.331 v19.4.0, clause 5.3.10: …"], "top_n": 3}
@@ -204,7 +204,7 @@ Each question makes four model calls, five when the small LLM fails and the 31B 
 
 ### Safety valves
 
-- Safety runs after the draft, on the passages it cites, as the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) sets out. An abstain phrase, an empty or cut-off output, a non-200 response, a timeout, or an over-length prompt withholds the draft.
+- Safety runs after the draft, on the passages it cites, as the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) sets out. An abstain phrase, an empty output or one cut off before any text, a non-200 response, a timeout, or an over-length prompt withholds the draft.
 - A draft with no citation, or one citing a passage outside the given set, is withheld with no Safety call.
 - The knowledge service reads allowed groups from the register at query time. If the identifier screen, a rail, the group lookup, or the embedding revision check fails, no model call is made and the engineer sees which step failed.
 - Safety checks whether the evidence suffices, not whether the answer is right. Citations, the groundedness and citation floors, and output guardrails catch a wrong answer.
@@ -213,7 +213,7 @@ Each question makes four model calls, five when the small LLM fails and the 31B 
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the 31B under Distributed Inference with llm-d | Serves the four slots in the shared pools. You pin each revision and set the flags in What you need |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the large LLM under Distributed Inference with llm-d | Serves the four slots in the shared pools. You pin each revision and set the flags in What you need |
 | Knowledge service and vector store, your choice | Deploy | Regional | Runs keyword and vector search with the group and release filters |
 | Object store, your choice | Deploy | Regional | Holds each pinned release the fetch job copies |
 | Models-as-a-Service in Red Hat OpenShift AI | Deploy | Regional and core | Front door for identity, OIDC group mapping, and token limits |
@@ -229,24 +229,27 @@ Each question makes four model calls, five when the small LLM fails and the 31B 
 
 ## What you need
 
-- [ ] Models: the four slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
-- [ ] Placement: shared regional pools for Embedding, Reranker, Safety, and the small LLM, and the core 31B pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out
+- [ ] Placement: shared regional pools for Embedding, Reranker, Safety, and the small LLM, and the core large-LLM pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out
 - [ ] Corpora: each source has a filled register entry, with usage rights and allowed groups, before indexing
-- [ ] Reranker check: the OTel rerankers are Qwen3 fine-tunes with a one-label head, not Qwen3-Reranker, so compare `/rerank` scores with `sentence-transformers` scores on held-out pairs
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets)), and compare `/rerank` scores with `sentence-transformers` scores on held-out pairs
 - [ ] Embedding revision: a change of embedding model forces a full re-index, so record the revision with the index
-- [ ] Data: a golden set of operator questions, as [PB-02](../../../platform/evaluation-acceptance/README.md) describes
+- [ ] Data: a golden set of operator questions, as [PB-02](../../../platform/evaluation-acceptance/README.md) describes, because no evaluation results are published apart from the GSM8K result on the [SFT card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint): "GSM8K accuracy is 4.8 points below the base model."
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). The 31B keeps its tool-calling flags, though this flow makes no tool calls. Start Safety and the small LLM with their own pinned revisions, Safety with no tool-calling flags. Serve Safety and the Reranker without `--trust-remote-code`, and give the 12B Safety `--limit-mm-per-prompt '{"image": 0}'`.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). The large LLM keeps its tool-calling flags, though this flow makes no tool calls. Start Safety and the small LLM with their own pinned revisions, Safety with no tool-calling flags, and give the 12B Safety `--limit-mm-per-prompt '{"image": 0}'`.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -303,14 +306,14 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | In a RAG pipeline the 31B is the generation stage only; use purpose-built embedding and reranker models for the other stages | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 2 | For high-impact use, deploy the 31B with retrieval, source attribution, checks, and human review suited to the system risk | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 3 | The 31B training corpus draws on 3GPP, ETSI, ITU, GSMA, CAMARA, O-RAN, and TM Forum material, with no dedicated corpus of IETF RFCs | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
+| 1 | The large LLM's intended uses include RAG answer generation, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's training sources draw on 3GPP, ETSI, ITU, GSMA, O-RAN, CAMARA, and TM Forum material, and list no IETF RFCs | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The small LLM should receive retrieved telecom context and answer grounded in it | model card | [OTel-LLM-4B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-4B-IT) |
 | 5 | The Safety model trained at a maximum sequence length of 1500 tokens, with a raw prompt and the abstain sentence the page shows | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | The Safety model is trained to refuse when retrieved context is insufficient; measure correct abstention and answer quality in the full pipeline before deployment | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
-| 7 | The OTel reranker is a full fine-tune of Qwen3-4B on sentence pairs with a label | model card | [OTel-Reranker-4B model card](https://huggingface.co/farbodtavakkoli/OTel-Reranker-4B) |
-| 8 | The OTel embedding model is a full fine-tune of Qwen3-Embedding-8B for telecom retrieval | model card | [OTel-Embedding-8B model card](https://huggingface.co/farbodtavakkoli/OTel-Embedding-8B) |
+| 7 | The Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 8 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
 | 9 | Pooling models serve embeddings, classification, and scores through `--runner pooling` and `--convert`, with up to 1,024 inputs per request by default | project documentation | [vLLM pooling models](https://docs.vllm.ai/en/latest/models/pooling_models/) |
 | 10 | The GSMA Open-Telco evaluation suite is open source and built on Inspect AI | industry use case | [GSMA Open-Telco evals repository](https://github.com/gsma-labs/evals) |
 | 11 | The front door maps OIDC group claims to subscriptions and enforces per-subscription token limits | Red Hat guidance | [OpenShift AI release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes) |
@@ -319,6 +322,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 14 | 3GPP names each specification file by spec number and a base-36 version code, and packs each version's Word files into one zip | project documentation | [3GPP file name conventions](https://www.3gpp.org/specifications-technologies/specifications-by-series/file-name-conventions) |
 | 15 | Copyright in 3GPP specifications vests jointly with the Organizational Partners | project documentation | [3GPP legal matters](https://www.3gpp.org/about-us/legal-matters) |
 | 16 | The IETF Trust Legal Provisions set the terms for copying IETF documents in full or in attributed, unmodified portions | project documentation | [IETF Trust Legal Provisions](https://trustee.ietf.org/documents/trust-legal-provisions/) |
+| 17 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 
 ## Deploy and verify
 
@@ -326,8 +330,8 @@ Apply these settings in order, and run the whole flow in the shadow stage first.
 
 1. Register each corpus with its owner, usage rights, refresh, and allowed groups in the corpus register ([PB-05](../../../platform/integration/README.md)).
 2. Run the fetch job, and deploy the Embedding and Reranker slots with the pooling flags from What you need.
-3. Build the index from the object store only, and record the embedding revision with it.
-4. Deploy Safety, the small LLM, and the 31B, each pinned by revision.
+3. Build the index from the object store only, and record the embedding revision with it; for an embedding change, follow the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change).
+4. Deploy Safety, the small LLM, and the large LLM, each pinned by revision, and run a fixed-input output check.
 5. Load the rule table into the answer runtime, and have each owner set the Governance parameters.
 6. Run the PB-02 operator offline acceptance on your golden set, then run the shadow stage beside your engineers.
 
@@ -342,7 +346,7 @@ Apply these settings in order, and run the whole flow in the shadow stage first.
 | An error response, a timeout, and an over-length prompt each end as an abstain | [Intake and smoke](../../../platform/evaluation-acceptance/README.md) |
 | A caller outside a corpus's allowed groups gets no passage from it | [Intake and smoke](../../../platform/evaluation-acceptance/README.md) |
 | Small-LLM answers on `lookup` questions are no worse than large-LLM answers | Non-inferiority margin |
-| The large LLM identifies itself correctly after each deploy | [Intake and smoke](../../../platform/evaluation-acceptance/README.md) |
+| The large LLM passes a fixed-input output check after each deploy | [Intake and smoke](../../../platform/evaluation-acceptance/README.md) |
 
 - Agent-school: 103 rebuilds the Telco-SME assistant, 201 teaches small-vs-large routing and a grounding judge, 203 covers routing, and 402 builds a knowledge service, in the [agent-school roadmap](https://github.com/open-experiments/agent-school/blob/main/docs/RoadMap.md)
 - Architecture: the [grounded-answer flow](../../../architecture/index.md#flow-grounded-answer) this recipe builds on
@@ -352,7 +356,7 @@ Apply these settings in order, and run the whole flow in the shadow stage first.
 
 - The assistant never changes network state. It informs only, and every outcome is LOOK.
 - It answers only from registered corpora, so a source with an empty usage-rights entry ends in an abstention. Whether 3GPP and IETF terms cover internal indexing is for your legal team.
-- Safety trained at 1500 tokens, so each answer uses at most three short passages. The 31B adds reasoning, not more evidence, until Safety is evaluated on longer prompts.
-- Until the small LLM meets the non-inferiority margin on `lookup` questions, send every question to the 31B.
+- Safety trained at 1500 tokens, so each answer uses at most three short passages. The large LLM adds reasoning, not more evidence, until Safety is evaluated on longer prompts.
+- Until the small LLM meets the non-inferiority margin on `lookup` questions, send every question to the large LLM.
 - The Safety checkpoints ship PyTorch `.bin` weights, so your model intake scans them or converts them to `safetensors`.
-- The 31B training corpus has no dedicated IETF RFC corpus, so IETF answers depend on the RFCs you index.
+- The large LLM's training sources list no IETF RFCs, so IETF answers depend on the RFCs you index. Its card's evaluation covers English only, so questions in another language need their own evaluation.

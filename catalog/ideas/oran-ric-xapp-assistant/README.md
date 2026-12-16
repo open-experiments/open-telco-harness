@@ -30,7 +30,7 @@ card:
   audience: "xApp developers and RAN software engineers working on a near-real-time RIC"
   measures: ["Time to a cited answer", "Share of answers developers accept"]
   risk: "A wrong E2AP detail could break an xApp, so answers cite the specification."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: development questions don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "The index, passage order, the Safety check, and the small LLM run here."}
@@ -61,7 +61,7 @@ Any time saving is a target, measured against a shadow-stage baseline.
 2. The O-RAN E2AP and E2SM specifications join the index only after your legal team fills their corpus register entry. Until then, the assistant answers from code and framework documentation only.
 3. Code splits by function, and each chunk keeps its repository, path, commit, symbol, and line range. xApp chunks carry the E2SM version they target, and platform chunks the E2AP version, where the repository states it.
 4. A developer asks a question in their own words. Embedding finds candidate passages, and the Reranker keeps the best three.
-5. The small LLM answers from those passages and cites each one. The 31B answers instead when the small LLM fails or times out, or when the caller asks to explain in depth.
+5. The small LLM answers from those passages and cites each one. The large LLM answers instead when the small LLM fails or times out, or when the caller asks to explain in depth.
 6. Safety checks the cited passages before the answer is shown. On an abstain, the developer sees the specifications, versions, and repositories searched.
 
 The assistant never connects to a RIC: it has no route to the RAN-facing termination, the RIC Message Router, or any RIC API, and no tools. In the O-RAN Software Community framework, an xApp subscribes through the Subscription Manager REST interface, and the RIC platform components handle E2AP.
@@ -92,12 +92,12 @@ Each specification set, framework component, and xApp repository gets its own [c
 
 ### Model call
 
-Each question makes four model calls: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the 31B in the core pool as fallback. No request sends tools, and no Decision call runs. The examples show the index before the specification entry is filled.
+Each question makes four model calls: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the large LLM in the core pool as fallback. No request sends tools, and no Decision call runs. The examples show the index before the specification entry is filled.
 
-1. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the index's model revision.
+1. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the index's model revision and the query prefix; chunks carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["how does our xApp subscribe to KPM reports and which subscription fields does it fill"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: how does our xApp subscribe to KPM reports and which subscription fields does it fill"]}
     ```
 
     ```json
@@ -148,7 +148,7 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the 31B | Serves the four slots in the shared pools, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the large LLM | Serves the four slots in the shared pools, each pinned by revision |
 | Models-as-a-Service in Red Hat OpenShift AI | Deploy | Regional and core | Front door for identity and token limits |
 | Knowledge service and vector store, your choice | Deploy | Regional | Retrieval with group filtering |
 | Index job for specifications by clause and code by function, with the read-only pull, secret scan, and masking | Build | Regional | Builds the specification and code index |
@@ -158,22 +158,26 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
 
 ## What you need
 
-- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Index: the O-RAN specifications you use, your xApp code, and the RIC framework you build on, each with a filled usage-rights entry in the corpus register, as [PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights) requires
 - [ ] Credentials: read-only credentials for the index job; the assistant itself writes nothing to a repository or a RIC
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, Safety, and the small LLM, and the core pool runs the 31B
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, Safety, and the small LLM, and the core pool runs the large LLM
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). The LLM block keeps its tool-calling flags as PB-04 sets them, though this flow sends no tools. Pin Safety and the small LLM separately.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -200,10 +204,10 @@ Any component can be replaced. The Red Hat products named here show one way to b
 |---|---|---|
 | Specification terms | Your legal team's view on indexing the E2AP and E2SM specifications, recorded in the register before they enter the index, because the O-RAN copyright notice limits copying without prior written permission | [O-RAN specifications](https://www.o-ran.org/specifications), [O-RAN legal matters](https://www.o-ran.org/legal-matters) |
 | Framework licences | A licence entry for each O-RAN Software Community component, read from its own repository; `xapp-frame-py`, for example, states Apache-2.0 for code and CC BY 4.0 for documentation | [`xapp-frame-py` licence](https://github.com/o-ran-sc/ric-plt-xapp-frame-py/blob/master/LICENSE.txt) |
-| Code corpus | An index of your xApp code and RIC framework, updated when the code changes, because the card names standards material as its training corpus and no source code | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#training-data) |
-| Evaluation | xApp questions from your own code with answers your developers checked, run on both LLM routes; ORANBench tests specification knowledge with multiple-choice questions, not xApp code | [GSMA Open Telco benchmarks](https://huggingface.co/datasets/GSMA/ot-full) |
+| Code corpus | An index of your xApp code and RIC framework, updated when the code changes, because the large LLM's training sources are telecom standards, operations, and tool-use data, and list no xApp or RIC code | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Evaluation | xApp questions from your own code with answers your developers checked, run on both LLM routes, because no evaluation results are published apart from the SFT card's GSM8K result; ORANBench tests specification knowledge with multiple-choice questions, not xApp code | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint), [GSMA Open Telco benchmarks](https://huggingface.co/datasets/GSMA/ot-full) |
 | Safety on tables and code | Abstain recall on ASN.1 tables and code chunks, because the card warns that Safety may over- or under-abstain with retrieval quality and prompt format | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
-| Language scope | Tests in every language your developers write questions in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your developers write questions in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -230,9 +234,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training corpus is standards and industry material, including O-RAN specifications, and lists no source code | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#training-data) |
-| 2 | The 31B lists product development and engineering support among its intended uses | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The large LLM's training sources are telecom standards material, O-RAN among them, plus operations and tool-use data, and list no xApp or RIC code | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The large LLM's intended uses include telecom question answering, standards interpretation, and RAG answer generation | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Safety model was trained at a maximum sequence length of 1500 tokens, and may over-abstain or under-abstain depending on retrieval quality and prompt format | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 5 | ORANBench asks multiple-choice questions on O-RAN specifications | research | [GSMA Open Telco benchmarks](https://huggingface.co/datasets/GSMA/ot-full) |
 | 6 | O-RAN specifications are available to the public through the O-RAN download portal | project documentation | [O-RAN specifications](https://www.o-ran.org/specifications) |
@@ -241,14 +245,16 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 9 | The `xapp-frame-py` subscription interface implements the Subscription Manager REST interface, and its CI pins the E2AP ASN.1 library | project documentation | [`xapp_subscribe.py`](https://github.com/o-ran-sc/ric-plt-xapp-frame-py/blob/master/ricxappframe/xapp_subscribe.py), [`e2ap-version.yaml`](https://github.com/o-ran-sc/ric-plt-xapp-frame-py/blob/master/e2ap-version.yaml) |
 | 10 | `xapp-frame-py` is licensed under Apache-2.0, and its documentation under CC BY 4.0 | project documentation | [`xapp-frame-py` licence](https://github.com/o-ran-sc/ric-plt-xapp-frame-py/blob/master/LICENSE.txt) |
 | 11 | FlexRIC is a RAN intelligent controller with a RAN-side agent under Apache-2.0, and its codebase has moved to the Duranta Project on GitHub | project documentation | [FlexRIC repository](https://gitlab.eurecom.fr/mosaic5g/flexric) |
+| 12 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 13 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 
 ## Deploy and verify
 
 Apply these steps in order, in the shadow stage first.
 
 1. Register each framework component and xApp repository with its licence, the date checked, and allowed groups ([PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)); add the specifications once your legal team fills their entry.
-2. Issue the read-only credentials, run the index job, and deploy Embedding and Reranker.
-3. Deploy Safety and the small LLM at the regional site and the 31B at the core, each pinned by revision.
+2. Issue the read-only credentials, deploy Embedding and Reranker, and run the index job; for an embedding change, follow the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change).
+3. Deploy Safety and the small LLM at the regional site and the large LLM at the core, each pinned by revision, and run a fixed-input output check.
 4. Have each owner set the Governance parameters, and run the PB-02 offline acceptance on both LLM routes before the shadow stage.
 
 | Check | PB-02 gate or parameter |
@@ -265,10 +271,10 @@ Apply these steps in order, in the shadow stage first.
 
 - The assistant never changes code, a RIC, or network state. It informs only, and every outcome is LOOK.
 - The O-RAN specifications stay out of the index until your legal team fills their register entry, because the portal's own terms could not be checked; until then, answers come from code only.
-- How well the small LLM and the 31B read Python, Go, C++, and Rust framework code is unmeasured, so test both routes on your own questions.
+- How well the small LLM and the large LLM read Python, Go, C++, and Rust framework code is unmeasured, so test both routes on your own questions.
 - ORANBench covers specification knowledge, not your xApps, and vendor xApp SDKs follow the vendor's terms.
 - It knows your code only through the index, so a stale index gives stale answers.
-- The quality claims cover English only, so questions in another language need their own evaluation.
+- The cards' evaluation covers English only, so questions in another language need their own evaluation.
 
 ## Contribute
 

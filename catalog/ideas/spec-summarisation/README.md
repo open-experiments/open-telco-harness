@@ -30,7 +30,7 @@ card:
   audience: "Standards engineers, architects, and operations engineers who track releases"
   measures: ["Time to a reviewed summary", "Share of summaries reviewers accept"]
   risk: "A summary could drop a clause, so every line cites its source."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: summaries don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}
@@ -60,7 +60,7 @@ Any time saving is a target, measured against a shadow-stage baseline.
 1. An engineer names a change request (CR), asks what changed between two versions of a specification, or asks a free-text question. The front door checks identity and token limits.
 2. The summary runtime finds the changed clauses. A named CR is a lookup, a version pair takes its approved CRs from the CR database, and a free-text question runs Embedding search.
 3. The runtime writes one section per changed clause, taken from the tracked changes, so ranking never drops a clause. The Reranker picks the chunks when a clause spans more than two.
-4. The small LLM drafts each section and cites its chunks. The 31B drafts instead when the caller sends `mode: "explain"` or the small LLM fails or times out.
+4. The small LLM drafts each section and cites its chunks. The large LLM drafts instead when the caller sends `mode: "explain"` or the small LLM fails or times out.
 5. Safety checks each section's cited chunks. A section it abstains on is withheld, and its clause is listed as not summarised.
 6. The answer is the CR table from the database plus the checked sections, with no roll-up paragraph.
 
@@ -92,17 +92,17 @@ Indexing is a batch job that reads only the object store; requests run one at a 
 
 Each request makes two or three model calls for every changed clause: a Reranker call only when the clause spans more than two chunks, one LLM call, and one Safety call. A free-text question adds one Embedding call, and a version pair runs every approved CR as a batch job in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). No Decision call runs.
 
-1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`.
+1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, each chunk with the document prefix; a free-text question uses `task: search result | query: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["TS 38.331 CR-0042, clause 5.3.7: [del] upon … [/del] [ins] upon … [/ins] the UE shall start timer T311 …", "TS 38.331 CR-0042, cover sheet: Reason for change …"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["title: TS 38.331 CR-0042, clause 5.3.7 | text: [del] upon … [/del] [ins] upon … [/ins] the UE shall start timer T311 …", "title: TS 38.331 CR-0042, cover sheet | text: Reason for change …"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0244, -0.0131, 0.0402]}, {"index": 1, "embedding": [0.0187, -0.0096, 0.0351]}]}
     ```
 
-2. **Pick the chunks for one section.** `reranker`: `POST /rerank`, with `model`, `query`, `documents`, and `top_n`. The query is the cover sheet's summary of change.
+2. **Pick the chunks for one section.** `reranker`: `POST /rerank`. The query is the cover sheet's summary of change.
 
     ```json
     {"model": "otel-reranker", "query": "CR-0042 summary of change: clarifies when the UE starts T311 after a radio link failure", "documents": ["TS 38.331 CR-0042, clause 5.3.7: [del] upon … [/del] [ins] upon … [/ins] the UE shall start timer T311 …", "TS 38.331 CR-0042, clause 5.3.10: … no change to T310 …", "TS 38.331 CR-0042, cover sheet: Reason for change …", "TS 38.331 CR-0042, clause 6.3.2: … field description …"], "top_n": 3}
@@ -154,7 +154,7 @@ Each request makes two or three model calls for every changed clause: a Reranker
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the 31B under Distributed Inference with llm-d | Serves the four slots in the shared pools, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the large LLM under Distributed Inference with llm-d | Serves the four slots in the shared pools, each pinned by revision |
 | Knowledge service and vector store, your choice | Deploy | Regional | Looks up CRs, searches, and filters by version |
 | Object store, your choice | Deploy | Regional | Holds each pinned specification, CR, and database file |
 | Models-as-a-Service in Red Hat OpenShift AI | Deploy | Regional and core | Front door for identity and token limits |
@@ -167,23 +167,27 @@ Each request makes two or three model calls for every changed clause: a Reranker
 
 ## What you need
 
-- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Corpora: each specification set and change-request archive has a filled usage-rights entry in the corpus register before indexing
 - [ ] Versions: index each specification with its release and version, so every summary names the version it read
 - [ ] Embedding revision: a new embedding checkpoint forces a full re-index, so record the revision with the index
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin Safety and the small LLM separately. Serve Safety and the Reranker without `--trust-remote-code`, and the 12B Safety with `--limit-mm-per-prompt '{"image": 0}'`.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin Safety and the small LLM separately, and serve the 12B Safety with `--limit-mm-per-prompt '{"image": 0}'`.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -213,9 +217,9 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | CR fetch path | The path from a CR database row to its document, and the database field that carries the approved revision, from a sample fetch of one TSG round | [3GPP change requests](https://www.3gpp.org/specifications-technologies/specifications-by-series/change-requests) |
 | Revision marks | A parser check on sample CRs, with and without `.doc` conversion, that insertions and deletions stay apart | [3GPP file name conventions](https://www.3gpp.org/specifications-technologies/specifications-by-series/file-name-conventions) |
 | Changes outside CRs | A diff of sample versions against their CR lists, because a version-pair summary covers approved CRs only | [3GPP change requests](https://www.3gpp.org/specifications-technologies/specifications-by-series/change-requests) |
-| Evaluation | A golden set of specifications and change requests with summaries your SMEs wrote and checked, because the card lists summarisation as an intended use, not as a result on your documents | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| Version freshness | The release and version of each indexed specification, and a re-index when a new version appears, because the card says to check answers against the document version | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#general-reliability-and-deployment-limitations) |
-| Language scope | Tests in every language your engineers read summaries in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Evaluation | A golden set of specifications and change requests with summaries your SMEs wrote and checked, because the card lists standards interpretation as an intended use, and no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B), [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Version freshness | The release and version of each indexed specification, and a re-index when a new version appears, because 3GPP publishes new versions four times a year | [3GPP specifications](https://www.3gpp.org/specifications-technologies) |
+| Language scope | Tests in every language your engineers read summaries in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -241,10 +245,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B lists standards interpretation and summarisation for 3GPP, ETSI, GSMA, CAMARA, ITU, O-RAN, and TM Forum material among its intended uses | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 2 | Telecom standards change over time, so check answers against the document version and release | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#general-reliability-and-deployment-limitations) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 4 | In a RAG pipeline the 31B is the generation stage only; purpose-built embedding and reranker models do retrieval | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#not-a-retrieval-or-reranking-model) |
+| 1 | The large LLM's intended uses include telecom question answering, standards interpretation, and RAG answer generation | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | 5 | The Safety model is trained to refuse when retrieved context is insufficient, and trained at a maximum sequence length of 1500 tokens | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | 3GPP makes specifications available free of charge four times a year, after the quarterly plenary meetings | project documentation | [3GPP specifications](https://www.3gpp.org/specifications-technologies) |
 | 7 | A CR cover sheet says why and how the change is made, the changed text is marked with Word tracked changes, approved CRs are folded into a new version, and the CR database records each status | project documentation | [3GPP change requests](https://www.3gpp.org/specifications-technologies/specifications-by-series/change-requests) |
@@ -252,6 +256,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 9 | The CR database is published as files in the database folder | project documentation | [3GPP CR database folder](https://www.3gpp.org/ftp/Information/Databases/Change_Request/) |
 | 10 | Copyright in 3GPP specifications vests jointly with the Organizational Partners, and members declare to them the intellectual property they believe essential | project documentation | [3GPP legal matters](https://www.3gpp.org/about-us/legal-matters) |
 | 11 | The 3GPP website terms reserve reproduction of its contents to the prior express consent of ETSI | project documentation | [3GPP terms of use](https://www.3gpp.org/terms-of-use) |
+| 12 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 
 ## Deploy and verify
 
@@ -259,8 +264,8 @@ Apply these steps in order, in the shadow stage first.
 
 1. Register the specification archive, the CR documents, and the CR database with the 3GPP terms and the date you checked them ([PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)).
 2. Run the fetch job, and deploy the Embedding and Reranker slots.
-3. Build the per-version and per-CR index with the parser that keeps revision marks, and record the embedding revision.
-4. Deploy Safety, the small LLM, and the 31B, each pinned by revision.
+3. Build the per-version and per-CR index with the parser that keeps revision marks, and record the embedding revision; for an embedding change, follow the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change).
+4. Deploy Safety, the small LLM, and the large LLM, each pinned by revision, and run a fixed-input output check.
 5. Load the section templates and the rule table, have each owner set the Governance parameters, and run the PB-02 offline acceptance before the shadow stage.
 
 | Check | PB-02 gate or parameter |
@@ -281,7 +286,7 @@ Apply these steps in order, in the shadow stage first.
 - A summary doesn't replace the specification; engineers check the cited clauses before they act on them.
 - A version-pair summary covers approved CRs only, and says so.
 - Safety trained at 1500 tokens, so a long clause may be listed as not summarised rather than squeezed into one section.
-- The quality claims cover English only, so summaries in another language need their own evaluation.
+- The cards' evaluation covers English only, so summaries in another language need their own evaluation.
 
 ## Contribute
 

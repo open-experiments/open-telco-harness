@@ -1510,9 +1510,10 @@ def test_knowledge_mermaid_abstain_and_size_routing():
 
 def test_knowledge_released_checkpoints_only():
     text = body(KNOWLEDGE)
-    for name in ("OTel-2.0-LLM-31B-IT", "OTel-Reranker", "OTel-Embedding", "Safety"):
+    for name in ("OTel-2.5-LLM-30B", "OTel-2.5-Reranker-1B", "OTel-2.5-Embedding-740M", "OTel-LLM-4B-IT", "Safety"):
         assert name in text, name
-    assert not re.search(r"OTel-2\.5|2\.5-", text)
+    # The large LLM, Embedding and Reranker moved to 2.5; no 2.0 LLM or 1.x Embedding/Reranker card remains.
+    assert not re.search(r"OTel-2\.0-LLM|\bOTel-(Embedding|Reranker)-", text)
     table = table_with_header(KNOWLEDGE, "How it works", SLOTS_HEADER)
     col = table[0].index("Checkpoint")
     assert len(table) > 1
@@ -1543,7 +1544,7 @@ def test_knowledge_routes_by_rule_table():
     table = table_with_header(KNOWLEDGE, "Governance", PARAM_TABLE_HEADER)
     assert "Decision routing threshold" not in {row[0] for row in table[1:]}
     rules = table_with_header(KNOWLEDGE, "How it works", ["Rule", "Route"])
-    assert len(rules) > 1 and any("31B" in row[1] for row in rules[1:]), rules
+    assert len(rules) > 1 and any("Large LLM" in row[1] for row in rules[1:]), rules
 
 
 def test_knowledge_raci_rows():

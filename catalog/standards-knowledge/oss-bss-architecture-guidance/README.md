@@ -31,7 +31,7 @@ card:
   audience: "OSS and BSS architects, solution designers, and integration engineers"
   measures: ["Time to a cited answer", "Share of answers architects accept"]
   risk: "A plausible but wrong mapping could steer a design, so every answer cites sources."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: design questions don't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the Safety check, and the small LLM run here."}
@@ -54,22 +54,22 @@ Any time saving is a target, measured against a shadow-stage baseline.
 
 1. An architect asks a question. The front door checks identity and token limits, and input guardrails return a question that holds identifiers.
 2. Retrieval searches only the registered corpora the architect may read. Keyword and vector search run side by side, and the Reranker keeps the best three passages.
-3. A fixed rule table picks the small LLM or the 31B. No request carries tools.
-4. The LLM drafts a mapping and cites each claim. A draft that cites nothing, or cites a passage it wasn't given, is withheld.
+3. A fixed rule table picks the small LLM or the large LLM. No request carries tools.
+4. The LLM drafts a mapping and cites each claim. A draft that cites nothing, cites a passage it wasn't given, or has a `finish_reason` other than `stop` is withheld.
 5. Safety checks whether the cited passages are enough evidence. On an abstain, the architect sees what was searched instead.
 6. Output guardrails screen the answer, and the trace records the rule that fired.
 
 | Rule, in order | Route |
 |---|---|
 | A passage from a regional-only corpus is in the top three | Small LLM; if it fails, abstain. This rule overrides the rest |
-| The caller sends `mode: "explain"` | 31B at the core |
-| The top three passages come from two or more registered corpora | 31B at the core |
+| The caller sends `mode: "explain"` | Large LLM at the core |
+| The top three passages come from two or more registered corpora | Large LLM at the core |
 | Otherwise (`mode: "lookup"`, one corpus) | Small LLM at the regional site |
-| The small LLM fails or times out | 31B at the core |
+| The small LLM fails or times out | Large LLM at the core |
 
 ### Worked example: bulk alarm acknowledgement under TMF642
 
-An architect asks how a new fault manager should let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement. The top three passages come from the Open API corpus and design `des-fm-031`, so the 31B answers, citing `POST /ackAlarm`, the `alarmPattern` field, and the design. A question on where acknowledgement sits in eTOM abstains, because no registered corpus holds eTOM.
+An architect asks how a new fault manager should let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement. The top three passages come from the Open API corpus and design `des-fm-031`, so the large LLM answers, citing `POST /ackAlarm`, the `alarmPattern` field, and the design. A question on where acknowledgement sits in eTOM abstains, because no registered corpus holds eTOM.
 
 ## Data path and build
 
@@ -95,29 +95,29 @@ Indexing is a batch job that reads only the object store; questions run one at a
 
 ### Model call
 
-Each question makes four model calls, five on fallback to the 31B. Re-indexing makes one Embedding call per batch, in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools).
+Each question makes four model calls, five on fallback to the large LLM. Re-indexing makes one Embedding call per batch, in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools).
 
-1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`.
+1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, each chunk with the document prefix ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["TMF642 v5.0.1, POST /ackAlarm (createAckAlarm): This operation creates a AckAlarm entity …", "TMF642 v5.0.1, schema AckAlarm_FVO: Task resource for the acknowledge alarms operation. Required: ackSystemId, ackUserId, alarmPattern …"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["title: TMF642 v5.0.1, POST /ackAlarm (createAckAlarm) | text: This operation creates a AckAlarm entity …", "title: TMF642 v5.0.1, schema AckAlarm_FVO | text: Task resource for the acknowledge alarms operation. Required: ackSystemId, ackUserId, alarmPattern …"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0311, -0.0154, 0.0072]}, {"index": 1, "embedding": [0.0287, -0.0119, 0.0105]}]}
     ```
 
-2. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the same revision. Candidates are filtered by the caller's groups.
+2. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the same revision and the query prefix. Candidates are filtered by the caller's groups.
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["How should a new fault manager let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement?"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: How should a new fault manager let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement?"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0302, -0.0133, 0.0091]}]}
     ```
 
-3. **Rerank the candidates.** `reranker`: `POST /rerank`, with `model`, `query`, `documents`, and `top_n`. The top three span two corpora, so the 31B drafts.
+3. **Rerank the candidates.** `reranker`: `POST /rerank`. The top three span two corpora, so the large LLM drafts.
 
     ```json
     {"model": "otel-reranker", "query": "How should a new fault manager let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement?", "documents": ["TMF642 v5.0.1, POST /ackAlarm (createAckAlarm) …", "TMF642 v5.0.1, schema AckAlarm_FVO: Required: ackSystemId, ackUserId, alarmPattern …", "Design des-fm-031, section 3: Alarm acknowledgement from the NOC console …", "TMF642 v5.0.1, POST /clearAlarm …"], "top_n": 3}
@@ -127,16 +127,16 @@ Each question makes four model calls, five on fallback to the 31B. Re-indexing m
     {"results": [{"index": 0, "relevance_score": 0.95}, {"index": 1, "relevance_score": 0.92}, {"index": 2, "relevance_score": 0.81}]}
     ```
 
-4. **Draft the answer.** `llm`: `POST /v1/chat/completions`, with `messages`, `temperature`, `max_tokens`, and no `tools`.
+4. **Draft the answer.** `llm`: `POST /v1/chat/completions` on the large LLM, with no `tools`. `message.reasoning` is never shown, parsed, or sent to Safety.
 
     ```json
-    {"model": "otel-llm", "temperature": 0, "max_tokens": 512,
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "Answer only from the passages. Cite each claim as [P1], [P2], or [P3]."},
                   {"role": "user", "content": "Question: How should a new fault manager let the OSS acknowledge many alarms at once under TMF642 v5, and which internal design covers acknowledgement?\n\n[P1] TMF642 v5.0.1, POST /ackAlarm (createAckAlarm) …\n[P2] TMF642 v5.0.1, schema AckAlarm_FVO: Required: ackSystemId, ackUserId, alarmPattern …\n[P3] Design des-fm-031, section 3: Alarm acknowledgement from the NOC console …"}]}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The OSS posts an AckAlarm task to /ackAlarm [P1] with ackSystemId, ackUserId, and an alarmPattern that selects the alarms [P2]. Design des-fm-031 covers acknowledgement from the NOC console only [P3]."}}]}
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The OSS posts an AckAlarm task to /ackAlarm [P1] with ackSystemId, ackUserId, and an alarmPattern that selects the alarms [P2]. Design des-fm-031 covers acknowledgement from the NOC console only [P3]."}}]}
     ```
 
 5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the question and the cited passages. The output starts with no abstain phrase, so the answer is shown.
@@ -180,7 +180,7 @@ Each question makes four model calls, five on fallback to the 31B. Re-indexing m
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the 31B under Distributed Inference with llm-d | Serves the four slots in the shared pools. You pin each revision and set the flags in What you need |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the large LLM under Distributed Inference with llm-d | Serves the four slots in the shared pools. You pin each revision and set the flags in What you need |
 | Knowledge service and vector store, your choice | Deploy | Regional | Runs keyword and vector search with the group and API version filters |
 | Object store, your choice | Deploy | Regional | Holds each pinned commit or export |
 | Models-as-a-Service in Red Hat OpenShift AI | Deploy | Regional and core | Front door for identity, OIDC group mapping, and token limits |
@@ -194,22 +194,26 @@ Each question makes four model calls, five on fallback to the 31B. Re-indexing m
 
 ## What you need
 
-- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), and compliance ([PB-10](../../../platform/compliance-operating-model/README.md))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 - [ ] Corpora: each source has a filled register entry, with usage rights and allowed groups, before indexing
 - [ ] Embedding revision: a new embedding checkpoint forces a full re-index, so record the revision with the index
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin Safety and the small LLM separately. Serve Safety and the Reranker without `--trust-remote-code`, and the 12B Safety with `--limit-mm-per-prompt '{"image": 0}'`.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin Safety and the small LLM separately, and serve the 12B Safety with `--limit-mm-per-prompt '{"image": 0}'`.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -236,13 +240,13 @@ Any component can be replaced. The Red Hat products named here show one way to b
 |---|---|---|
 | Framework access | Your copies of TM Forum frameworks such as eTOM and SID, registered once your legal team confirms your membership terms allow indexing them, and for which staff | [TM Forum Open APIs](https://github.com/tmforum-apis) |
 | Design rights | The owner who approves indexing each design repository, and the groups that may read it, recorded in the register | [Corpus register](https://github.com/open-experiments/open-telco-harness/blob/main/platform/integration/README.md#knowledge-sources-and-usage-rights) |
-| Architecture corpus | Your architecture documents, inventory models, and integration designs in retrieval, because the card's training leaves out operator design artifacts and OSS and BSS tooling | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Evaluation | A golden set of architecture questions with answers your architects checked, because the card says TM Forum familiarity is not proof of running processes through OSS tooling | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Architecture corpus | Your architecture documents, inventory models, and integration designs in retrieval, because the card's training sources list no operator design or architecture documents | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Evaluation | A golden set of architecture questions with answers your architects checked, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Safety option | Start with the 12B Safety; use the 8.3B only after load and abstain tests on the 12B card prompt, because it carries its base model's own tokenizer and chat template | [OTel-LLM-8.3B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety) |
 | Diagrams | A parser with OCR for designs whose meaning sits in diagrams, because AutoRAG does not process embedded images | [Working with AutoRAG](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html-single/working_with_autorag/index) |
 | Longer evidence | An offline Safety evaluation at longer prompts before more than three passages reach an answer, because Safety trained at 1500 tokens | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | Safety weights | A scan or a `safetensors` conversion in your model intake, because the Safety checkpoints ship PyTorch `.bin` weights | [OTel-LLM-12B-Safety files](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety/tree/main) |
-| Language scope | Tests in every language your architects write in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your architects write in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -270,10 +274,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training corpus includes TM Forum business and operations frameworks | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#training-data) |
-| 2 | The training leaves out operator design artifacts and OSS and BSS workflow tooling, and TM Forum familiarity doesn't imply the ability to work through those systems | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 4 | In a RAG pipeline the 31B is the generation stage only; purpose-built embedding and reranker models do retrieval | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#not-a-retrieval-or-reranking-model) |
+| 1 | The large LLM's training sources include TM Forum ODA material, tool-agent workflows across TM Forum APIs, and a TM Forum ontology | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The large LLM's training sources list no operator design or architecture documents | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | 5 | The Safety model is trained to refuse when retrieved context is insufficient, and trained at a maximum sequence length of 1500 tokens | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | TM Forum publishes its Open API specifications on GitHub under the Apache 2.0 licence | project documentation | [TM Forum Open APIs](https://github.com/tmforum-apis) |
 | 7 | The ODA Canvas reference implementation, the runtime for ODA components, is open source | project documentation | [ODA Canvas repository](https://github.com/tmforum-oda/oda-canvas) |
@@ -283,6 +287,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 11 | The corpus register records the owner, usage rights, refresh, and allowed groups of each source before indexing | project documentation | [Corpus register](https://github.com/open-experiments/open-telco-harness/blob/main/platform/integration/README.md#knowledge-sources-and-usage-rights) |
 | 12 | The 8.3B Safety model sits on a different base, with its own tokenizer and chat template | model card | [OTel-LLM-8.3B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety) |
 | 13 | The Safety repository ships its weights as PyTorch `.bin` files | model card | [OTel-LLM-12B-Safety files](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety/tree/main) |
+| 14 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 
 ## Deploy and verify
 
@@ -290,8 +295,8 @@ Apply these steps in order, in the shadow stage first.
 
 1. Register each corpus with its owner, usage rights, refresh, allowed groups, and whether it is regional-only ([PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)).
 2. Run the fetch job, and deploy the Embedding and Reranker slots.
-3. Build the index from the object store only, and record the embedding revision with it.
-4. Deploy Safety, the small LLM, and the 31B, each pinned by revision.
+3. Build the index from the object store only, and record the embedding revision with it; for an embedding change, follow the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change).
+4. Deploy Safety, the small LLM, and the large LLM, each pinned by revision, and run a fixed-input output check.
 5. Load the rule table into the answer runtime, and have each owner set the Governance parameters.
 6. Run the PB-02 offline acceptance on your golden set, then the shadow stage.
 
@@ -314,4 +319,4 @@ Apply these steps in order, in the shadow stage first.
 - The entry never changes network state. It informs only, and every outcome is LOOK.
 - It answers only from corpora in the register, so a framework you haven't indexed ends in an abstention.
 - An answer is guidance, not a design decision, and it doesn't run processes in your OSS or BSS tools.
-- The quality claims cover English only, so questions in another language need their own evaluation.
+- The cards' evaluation covers English only, so questions in another language need their own evaluation.
