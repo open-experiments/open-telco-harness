@@ -59,8 +59,8 @@ PARAM_VALUE_COLUMNS = ("What it controls", "How to calibrate")
 VALUE_HEADER = re.compile(r"\b(default|value)s?\b", re.I)
 # Identifiers whose digits are not values: Level N, PB ids, TM Forum API numbers.
 SAFE_ID = re.compile(r"\bLevel [0-9]\b|\bPB-[0-9]{2}\b|\bTMF[0-9]{3}\b")
-# Named methods whose number is part of the name, not a default.
-NAMED_RULES = re.compile(r"\brule of three\b", re.I)
+# Named methods and model generations whose number is part of the name, not a default.
+NAMED_RULES = re.compile(r"\brule of three\b|\bDecision [0-9]\.[0-9x]\b", re.I)
 # Spelled-out numbers. "one" is left out: pages use it as a determiner
 # ("one owner", "back one stage"), never as a threshold.
 WORD_NUMBER = re.compile(
@@ -908,6 +908,89 @@ def test_action_gate_rules():
     assert "policy ceiling" in text
     assert "forces STOP" in text or "forces a STOP" in text
     assert "label mass" in text
+
+
+# The Decision readout differs by generation: 2.5 trusts the most probable label at
+# or above the confidence floor, 2.0 trusts option letters whose summed mass clears
+# the label-mass floor. Both fail closed to STOP, and the gate breaks ties STOP first.
+GATE_RULE_PAGES = (GATING, ACTION, REPO_ROOT / "architecture/decision-gate.md")
+# A number written next to a floor reads as a recommended value.
+FLOOR_NUMBER = re.compile(r"floor(?:(?!\.\s)[^|\n])*?((?<![\w.])0?\.\d+\b|\b\d+\s*%|\bc\s*=)", re.I)
+
+
+@pytest.mark.parametrize("path", GATE_RULE_PAGES, ids=lambda p: p.parent.name + "/" + p.name)
+def test_gate_rule_covers_both_generations(path):
+    text = body(path)
+    low = text.lower()
+    for want in ("confidence floor", "label-mass floor", "decision 2.5", "decision 2.0",
+                 "malformed", "non-200", "stop first"):
+        assert want in low, want
+    assert "exactly one uppercase letter" in text
+    assert "missing letter" in low and "sum to 1" in low
+
+
+@pytest.mark.parametrize("path", GATE_RULE_PAGES, ids=lambda p: p.parent.name + "/" + p.name)
+def test_gate_rule_gives_no_floor_number(path):
+    assert not FLOOR_NUMBER.search(body(path)), FLOOR_NUMBER.search(body(path)).group(0)
+
+
+def test_floor_number_regex():
+    assert FLOOR_NUMBER.search("set the confidence floor to 0.5")
+    assert FLOOR_NUMBER.search("a label-mass floor of 90 %")
+    assert not FLOOR_NUMBER.search("the confidence floor you calibrate on PB-02")
+    assert not FLOOR_NUMBER.search("below the floor, the outcome is STOP (Decision 2.0 card)")
+
+
+def test_param_table_allows_generation_labels_only():
+    header = list(PARAM_TABLE_HEADER)
+    ok = ["Confidence floor", "The lowest Decision 2.5 confidence", "Risk owner", "Calibrate on the golden set"]
+    bad = ["Confidence floor", "Set it to 0.5", "Risk owner", "Calibrate on the golden set"]
+    width = len(header)
+    assert param_table_problems([header, (ok + [""] * width)[:width]]) == []
+    assert param_table_problems([header, (bad + [""] * width)[:width]]) != []
+
+
+def test_gating_safety_floor_rules():
+    text = reference_design_text(GATING)
+    start = text.index("### Safety evidence check")
+    h3 = text[start : text.index("### ", start + 4)]
+    assert re.search(r"`max_tokens` (to )?at least 64", h3), "max_tokens floor"
+    assert "leading whitespace" in h3
+
+
+def test_gating_gate_rules_name_both_floors():
+    text = reference_design_text(GATING)
+    rules = text[text.index("### Gate rules") : text.index("### Policies as action classes")]
+    for want in ("confidence floor", "label-mass floor", "Decision 2.5", "Decision 2.0", "golden set"):
+        assert want in rules, want
+    assert "../evaluation-acceptance/README.md" in rules
+
+
+def test_action_policy_ceilings_name_both_floors():
+    table = table_with_header(ACTION, "Reference design", PARAM_TABLE_HEADER)
+    names = [row[0] for row in table[1:]]
+    assert "Confidence floor" in names and "Label-mass floor" in names, names
+    row = next(r for r in table[1:] if r[0] == "Confidence floor")
+    assert "Decision 2.5" in row[1] and "STOP" in row[1], row
+    assert "golden set" in row[3] and "../evaluation-acceptance/README.md" in row[3], row
+
+
+def test_action_gate_task_covers_both_paths():
+    text = reference_design_text(ACTION)
+    task = text[text.index("### Gate task") : text.index("### Prerequisites")]
+    for want in ("/v1/systemone", "/v1/chat/completions", "`answers.gate`", "confidence floor",
+                 "label-mass floor", "STOP first"):
+        assert want in task, want
+    assert "/v1/chat/completions\"" not in task, "the uri task hard-codes the 2.0 path"
+
+
+@pytest.mark.parametrize("path", (GATING, ACTION), ids=lambda p: p.parent.name)
+def test_decision_slot_guidance_names_both_generations(path):
+    table = tables(sections(body(path)).get("OTel slot guidance", []))[0]
+    row = next(r for r in table[1:] if r[0] == "`decision`")
+    for want in ("OTel-2.5-Decison-26B-A4B", "OTel-2.0-Decision-26B-A4B-4bit", "strands-decider",
+                 "confidence floor", "label-mass floor"):
+        assert want in " ".join(row), want
 
 
 def test_action_alarm_example():

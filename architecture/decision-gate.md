@@ -36,7 +36,7 @@ The gate call that counts runs inside the orchestrator. The agent's own label is
 |---|---|
 | Agent: investigates and submits action requests | Agent harness with the OTel LLM slot on Red Hat AI Inference (vLLM) |
 | Evidence check: abstains when the cited evidence does not support the proposal | OTel Safety slot on Red Hat AI Inference (vLLM) |
-| Gate model: labels a request with label probabilities where the label can change the outcome | OTel Decision slot on Red Hat AI Inference (vLLM), with log probabilities turned on |
+| Gate model: labels a request with label probabilities where the label can change the outcome | OTel Decision slot: Decision 2.5 on the upstream strands-decider server behind the gateway on the regional 96 GB and core setups; Decision 2.0 on Red Hat AI Inference (vLLM), with log probabilities turned on, on the 48 GB setups. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. |
 | Action layer: checks evidence, applies policy, runs the job, verifies, and audits | Job templates in Red Hat Ansible Automation Platform (the gate of record); an Automation Orchestrator workflow can take over once you build and test its failure branch to end in STOP |
 | Tool gateway: lets the agent submit requests for its risk class only | MCP gateway in Red Hat Connectivity Link |
 
@@ -87,7 +87,16 @@ When the skip table decides, the gate decision records `decision_call: skipped` 
 | `write_low` | act-within-policy | Runs | The lower of the label and ACT |
 | `write_high` | Any | Skipped | The lower of the stage ceiling and REVIEW |
 
-Where Decision runs, the gate rule applies: the outcome is the lower of the label and the ceiling, a STOP label forces STOP, and a weak label fails closed. No record-only Decision calls run at the shadow stage. Calibration uses the offline gate set labelled by subject-matter experts, as [Thresholds](#thresholds) describes.
+Where Decision runs, the gate rule applies: the outcome is the lower of the label and the ceiling, a STOP label forces STOP, and a label below its floor fails closed, as [Reading the label](#reading-the-label) sets out. No record-only Decision calls run at the shadow stage. Calibration uses the offline gate set labelled by subject-matter experts, as [Thresholds](#thresholds) describes.
+
+### Reading the label
+
+The gate job reads the label by the Decision generation the setup runs. Both readouts fail closed to STOP.
+
+- **Decision 2.5:** the gate job posts one `gate` question to `/v1/systemone` through the gateway, with no `model` field, and reads `answers.gate`. A missing or malformed answer, or a non-200 status, is STOP. The server reports a confidence from 0 to 1: (N × P − 1) / (N − 1), where N is the number of options and P the top probability. Below the confidence floor, the outcome is STOP. At or above it, the gate takes the most probable label ([strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0), [Decision 2.5 card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)).
+- **Decision 2.0**, kept for mixed estates: the gate job asks `/v1/chat/completions` for `top_logprobs` and counts a token as an option only if, after stripping whitespace, it is exactly one uppercase letter. It takes exp(logprob) for each option letter, counts a missing letter as 0, and rescales the option letters to sum to 1. If the summed option-letter mass is below the label-mass floor, the outcome is STOP ([Decision 2.0 card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)).
+
+In both, the gate job recomputes the most probable label itself and breaks ties STOP first, then LOOK, NOTIFY, REVIEW, and ACT. The 2.5 server breaks ties by request order, so its `choice` field is never trusted alone. The gate decision records the label probabilities and the pinned model revision.
 
 ### How AAP gets the label
 
@@ -105,6 +114,8 @@ Both paths re-run the Safety check and the gate on the request. Neither trusts t
 | Minimum ACT probability | The lowest ACT probability at which AAP may act alone | Risk owner, with subject-matter expert (SME) review | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): fit on an operator gate set labelled by SMEs, and check calibration error |
 | REVIEW band | The probability range that sends a request to a human instead of acting or blocking | Risk owner, with SME review | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): set from the calibration curve and the human review load |
 | False-ACT budget | How many wrong ACT labels the operator accepts on state-changing requests | Risk owner | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): count false ACT labels on state-changing gate cases, with a set large enough to bound the rate |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): the operator calibrates it on the golden set |
+| Label-mass floor | The lowest Decision 2.0 option-letter mass at which the gate trusts the readout; below it the outcome is STOP | Platform team, with SME review | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): measure label mass on the operator gate set and set the floor below normal readouts |
 | Ceiling per risk class | The highest outcome allowed for read, notify, low-risk write, and high-risk write | Risk owner, with SME review | [PB-02 calibration method](../platform/evaluation-acceptance/README.md#false-act-method): raise a ceiling only after a canary window with no false ACT labels |
 
 This page gives no default values. You set each parameter with SME review and version the set as the policy that `policy_version` names. Before a risk owner raises a ceiling to ACT, the Decision false-ACT rate must meet its budget on the [offline replay acceptance](../platform/evaluation-acceptance/README.md#false-act-method). Calibration happens offline on replayed cases; no shadow call to the Decision model runs beside live traffic.

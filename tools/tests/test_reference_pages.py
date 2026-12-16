@@ -553,7 +553,8 @@ GATE_SCHEMA_URL = (
     "https://github.com/open-experiments/open-telco-harness/blob/main/schemas/decision-gate.schema.json"
 )
 GATE_LABELS = ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
-NUMERIC_DEFAULT = re.compile(r"\b0?\.\d+\b|\d+\s*%")
+# A value such as 0.5 or 90 %; a version label such as Decision 2.5 is not a value.
+NUMERIC_DEFAULT = re.compile(r"(?<![\w.])0?\.\d+\b|\b\d+\s*%")
 
 
 def _find_table(path, wanted):
@@ -626,6 +627,38 @@ def test_gate_thresholds():
     text = sections(body(GATE))["The design"]
     thresholds_text = "".join(t.content for t in text if t.type == "inline")
     assert "PB-02" in thresholds_text
+
+
+def test_gate_thresholds_name_both_floors():
+    table = _find_table(GATE, ["Parameter", "How to calibrate"])
+    rows = {row[0]: row for row in table[1:]}
+    assert "Confidence floor" in rows and "Label-mass floor" in rows, list(rows)
+    conf = rows["Confidence floor"]
+    assert "Decision 2.5" in conf[1] and "STOP" in conf[1], conf
+    assert "golden set" in conf[-1] and "PB-02" in conf[-1], conf
+    assert "Decision 2.0" in rows["Label-mass floor"][1]
+
+
+DECISION_25_REASON = "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+
+
+def test_gate_model_row_names_both_generations():
+    table = _find_table(GATE, ["Component role", "Red Hat product used"])
+    row = next(r for r in table[1:] if r[0].startswith("Gate model"))
+    for want in ("Decision 2.5", "strands-decider", "gateway", "regional 96 GB", "core",
+                 "Decision 2.0", "48 GB", DECISION_25_REASON):
+        assert want in row[1], want
+
+
+def test_gate_readout_links_its_sources():
+    """A reference page has no Sources table, so the readout section links each new claim inline."""
+    text = body(GATE)
+    start = text.index("### Reading the label")
+    section = text[start : text.index("\n### ", start + 4)]
+    for want in ("https://github.com/strands-labs/strands-decider/tree/v0.4.0",
+                 "https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B",
+                 "`answers.gate`", "/v1/systemone", "top_logprobs"):
+        assert want in section, want
 
 
 def test_gate_examples_validate():

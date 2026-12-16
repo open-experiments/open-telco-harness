@@ -80,8 +80,8 @@ The write path, from alarm to audit record:
 1. An Event-Driven Ansible rulebook receives the TMF642 alarm event, throttles repeats per target, and starts an investigation, or a NOC user asks the agent.
 2. The agent investigates with read tools, then calls `submit_action_request`. The MCP Gateway checks that this identity may submit requests for this risk class. The action intake checks the request against the decision gate schema, joins a duplicate to the open request, and takes the lock on the target.
 3. The intake launches a workflow job template. Its first node, the gate job, runs the Safety evidence check on the tool results the request cites, as [Evidence for the gate-side Safety check](#evidence-for-the-gate-side-safety-check) describes. An abstain or a failed reference is STOP plus a notification.
-4. Unless the [skip table](../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) already decides, the gate job calls the Decision slot on `/v1/chat/completions` with log probabilities and a fixed label question, and reads the label probabilities.
-5. The gate job takes the lower of the model label and the policy ceiling for the risk class. A STOP label forces STOP, and a label mass below the floor fails closed to STOP.
+4. Unless the [skip table](../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) already decides, the gate job asks the Decision slot a fixed label question and reads the label probabilities: on `/v1/systemone` through the gateway for Decision 2.5, or on `/v1/chat/completions` with log probabilities for Decision 2.0.
+5. The gate job takes the lower of the model label and the policy ceiling for the risk class. A STOP label forces STOP. A Decision 2.5 confidence below the confidence floor, or a Decision 2.0 label mass below the label-mass floor, fails closed to STOP.
 6. REVIEW goes to an approval node for the `required_approver` role, with a timeout. ACT goes on only for an approved playbook within policy. NOTIFY runs a notification job that posts to the ticket or the operations channel, with no network change.
 7. The execution job first re-reads the target and stops unless it matches the request. It then runs the playbook, and a verification job reads the same object. If verification fails, the workflow reports the failure, then runs a rollback job.
 8. The workflow writes the audit record, updates the TMF621 ticket, releases the lock, and returns the result to the agent.
@@ -143,7 +143,7 @@ Both paths run the gate again on the request and never trust the agent's advisor
 ```yaml
 - name: Ask the Decision gate
   ansible.builtin.uri:
-    url: "{{ gate_url }}/v1/chat/completions"
+    url: "{{ gate_url }}{{ gate_path }}"
     method: POST
     body_format: json
     body: "{{ gate_request }}"
@@ -155,11 +155,18 @@ Both paths run the gate again on the request and never trust the agent's advisor
     fail_msg: "Gate outcome {{ gate_outcome }} blocks this job"
 ```
 
-A small filter or role sets `gate_outcome` from the reply: it turns the log probabilities into label probabilities, checks the label mass, and applies the policy ceiling. Route every failure path of the gate job to STOP.
+Set `gate_path` by the Decision generation the setup runs: `/v1/systemone` for Decision 2.5, whose request carries no `model` field, or `/v1/chat/completions` for Decision 2.0. A small filter or role sets `gate_outcome` from the reply:
+
+| Generation | What the filter does |
+|---|---|
+| Decision 2.5 | Checks that `answers.gate` is present and well formed, with a probability for every label. A missing or malformed answer, or a non-200 status, is STOP. A confidence below the confidence floor is STOP |
+| Decision 2.0 | Counts a token as an option only if, after stripping whitespace, it is exactly one uppercase letter. Takes exp(logprob) for each option letter, counts a missing letter as 0, and rescales the letters to sum to 1. An option-letter mass below the label-mass floor is STOP |
+
+It then recomputes the most probable label, breaking ties STOP first because the 2.5 server breaks them by request order, and applies the policy ceiling. Route every failure path of the gate job to STOP.
 
 ### Prerequisites
 
-The Decision model card's recipe starts a server with no authentication, so require a token at the gate endpoint before any gate job calls it. Give the gate job read access to the evidence store and no write access. If you move the gate to an Automation Orchestrator workflow once you build and test its failure branch to end in STOP, allow the in-cluster gate endpoint for its REST API steps. Those steps block URLs that target private network addresses or cloud metadata endpoints by default, as the [REST API step docs](https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/develop-add_a_rest_api_step_to_a_workflow) describe. Automation Orchestrator dispatches job templates only through a connection to Red Hat Ansible Automation Platform, so your workflow takes over only once that connection is in place and you build and test its failure branch to end in STOP.
+The Decision 2.0 card's recipe and the Decision 2.5 strands-decider server both start with no authentication, so require a token at the gate endpoint before any gate job calls it. For Decision 2.5, the gateway route in front of the server checks it, as [PB-08](../security-identity-sandbox/README.md) sets out. Give the gate job read access to the evidence store and no write access. If you move the gate to an Automation Orchestrator workflow once you build and test its failure branch to end in STOP, allow the in-cluster gate endpoint for its REST API steps. Those steps block URLs that target private network addresses or cloud metadata endpoints by default, as the [REST API step docs](https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/develop-add_a_rest_api_step_to_a_workflow) describe. Automation Orchestrator dispatches job templates only through a connection to Red Hat Ansible Automation Platform, so your workflow takes over only once that connection is in place and you build and test its failure branch to end in STOP.
 
 ### Policy ceilings
 
@@ -170,7 +177,8 @@ The Decision model card's recipe starts a server with no authentication, so requ
 | Ceiling for low-risk writes | The highest outcome for reversible changes such as an interface restart | Risk owner | [Evaluation and acceptance method](../evaluation-acceptance/README.md): raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for changes that are hard to reverse or affect many customers | Risk owner | [Evaluation and acceptance method](../evaluation-acceptance/README.md): keep it at REVIEW until the risk owner signs off on canary evidence |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | [Evaluation and acceptance method](../evaluation-acceptance/README.md): check approval times and overrides per class in the trace |
-| Label-mass floor | The lowest label mass at which the gate trusts the readout | Platform team, with SME review | [Evaluation and acceptance method](../evaluation-acceptance/README.md): measure label mass on the operator gate set and set the floor below normal readouts |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
+| Label-mass floor | The lowest Decision 2.0 option-letter mass at which the gate trusts the readout | Platform team, with SME review | [Evaluation and acceptance method](../evaluation-acceptance/README.md): measure label mass on the operator gate set and set the floor below normal readouts |
 
 This page gives no default values. You set each parameter with SME review and version the set as the policy that `policy_version` names.
 
@@ -196,7 +204,7 @@ Before the Decision call, the gate job resolves the two tool results that `req-0
 | Execution: run, verification, and rollback jobs with the only write credentials | Job templates in Red Hat Ansible Automation Platform |
 | Agent read access to jobs: job status and output, never launch | MCP Server for Red Hat Ansible Automation Platform, in read-only mode |
 | Tool gateway: let the agent submit requests for its risk class only | MCP gateway in Red Hat Connectivity Link |
-| Gate model: label each action request with label probabilities | OTel Decision slot on Red Hat AI Inference (vLLM), with log probabilities turned on |
+| Gate model: label each action request with label probabilities | OTel Decision slot: Decision 2.5 on the upstream strands-decider server behind the gateway, or Decision 2.0 on Red Hat AI Inference (vLLM) with log probabilities turned on |
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
 
@@ -204,7 +212,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Answers a fixed label question with log probabilities. A low label mass means an invalid readout, so the gate fails closed to STOP. Calibrate before any ACT ceiling |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Answers a fixed label question. Decision 2.5 returns probabilities and a confidence, and is STOP below the confidence floor. Decision 2.0 returns log probabilities, and is STOP below the label-mass floor. Calibrate before any ACT ceiling |
 | `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM as the agent, pinned by revision | Writes the action request and reports the verification result. Never launches jobs, and its own gate label is advisory |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | The gate job sends it the stored evidence for each proposal. An abstain is STOP plus a notification, and its answer text is discarded |
 
@@ -232,11 +240,13 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 16 | The `servicenow.itsm` collection manages ServiceNow change requests and has a `records` event source for Event-Driven Ansible | project documentation | [servicenow.itsm collection](https://github.com/ansible-collections/servicenow.itsm) |
 | 17 | ServiceNow can send approvals to Ansible Automation Platform by webhook, through a MID server, or with the Ansible Spoke | Red Hat guidance | [Ansible Automation Platform and ServiceNow ITSM integration](https://www.redhat.com/en/blog/ansible-automation-platform-and-servicenow-itsm-integration) |
 | 18 | The Safety model was trained at a 1500-token maximum sequence length, refuses when retrieved context is missing or insufficient, and has no chat template | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
+| 19 | The OTel 2.5 Decision model is served with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 20 | strands-decider 0.4 binds to 127.0.0.1 with no authentication, answers `/v1/systemone` with probabilities and a confidence per question, and breaks ties by request order | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
 
 - Gate: no job runs without a `gate_decision` record that names its request.
 - Gate: every playbook has a verification job and a rollback job, and both run against a stateful mock before the canary.
 - Gate: a job launch with the agent's token fails.
-- Gate: a test request with a STOP label ends as STOP, and a test request with label mass below the floor ends as STOP.
+- Gate: a test request with a STOP label ends as STOP. A Decision 2.0 reply below the label-mass floor, and a Decision 2.5 reply below the confidence floor, missing `answers.gate`, or with a non-200 status, each end as STOP, and a tied reply ends at the STOP-first label.
 - Gate: a REVIEW outcome runs nothing until the required approver role approves.
 - Gate: the gate job reaches the in-cluster gate endpoint with a token before you publish the workflow.
 - Gate: a test request with a missing evidence record, a hash mismatch, or a record from another correlation id ends as STOP with a notification.

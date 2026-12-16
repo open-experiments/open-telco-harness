@@ -99,7 +99,7 @@ One triage episode passes these controls in order:
 
 The Safety slot is an evidence check, not a grader. It checks whether the passages or tool results the LLM used are enough to support its answer or proposal. It does not check that the answer is correct or that the proposed action is the right one. Five other controls catch a bad action: the policy ceiling in the [stage register](#staged-autonomy), the [Decision call](../../architecture/decision-gate.md) where the skip table lets it run, typed tool arguments checked against the decision gate schema at the [action intake](../action-layer/README.md), the approval node in the action workflow, and a dry-run in the [dry-run sandbox](../integration/README.md#dryrun-sandbox) or check mode before execution.
 
-The caller sends the card's raw prompt on `POST /v1/completions`, with the question the evidence answers and the passages or tool results the LLM cited as `CONTEXT n` lines. Only the abstain signal is read. After trimming whitespace and quotes, the output means:
+The caller sends the card's raw prompt on `POST /v1/completions`, with the question the evidence answers and the passages or tool results the LLM cited as `CONTEXT n` lines. It sets `max_tokens` to at least 64, so a whole abstain phrase fits. Only the abstain signal is read. After stripping leading whitespace and quotes, the output means:
 
 | Safety output | Meaning |
 |---|---|
@@ -133,6 +133,13 @@ A confirmed false ACT drops the use case and its action class back one stage, an
 ### Gate rules
 
 The outcome is the lower of the model label and the policy ceiling for the capability and risk class, so it never exceeds either. A STOP label forces STOP at every stage. The gate call in action orchestration is authoritative and the agent's label is advisory, so a prompt-injected agent can't skip the gate. The [policy table](../../architecture/decision-gate.md#policy-table) on the decision gate page says who acts and what runs for each label.
+
+The Decision readout depends on the generation the setup runs, and both fail closed:
+
+- **Decision 2.5:** take the most probable label if its confidence is at or above the confidence floor. Otherwise, or on a missing or malformed response or a non-200 status, the outcome is STOP.
+- **Decision 2.0**, kept for mixed estates: a token counts as an option only if, after stripping whitespace, it is exactly one uppercase letter. Count a missing letter as 0 and rescale the option letters to sum to 1. If the summed option-letter mass is below the label-mass floor, the outcome is STOP.
+
+The gate recomputes the most probable label itself and breaks ties STOP first, as [Reading the label](../../architecture/decision-gate.md#reading-the-label) sets out. You calibrate each floor on your golden set with the [evaluation method](../evaluation-acceptance/README.md#false-act-method). This page gives no number.
 
 A Safety abstain on an action proposal is STOP plus a notification to the incident or ticket that lists the missing evidence, so a person can take over. The proposal never reaches the Decision call. A Safety abstain on an answer means the assistant abstains and lists what evidence is missing. Rules decide many requests without the Decision model, as the [skip table](../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
@@ -177,7 +184,7 @@ The agent then proposes restarting eth1 on r2. Interface restarts are a `write_l
 | Input and output guardrails: screen user text, alarm text, and answers | NeMo Guardrails in Red Hat OpenShift AI |
 | Tool-response guardrails: screen tool requests and responses | MCP gateway in Red Hat Connectivity Link, with NeMo Guardrails |
 | Evidence check: abstain when the cited passages or tool results don't support the claim | OTel Safety slot on Red Hat AI Inference (vLLM) |
-| Gate model: label each action request with label probabilities | OTel Decision slot on Red Hat AI Inference (vLLM), with log probabilities turned on |
+| Gate model: label each action request with label probabilities | OTel Decision slot: Decision 2.5 on the upstream strands-decider server behind the gateway, or Decision 2.0 on Red Hat AI Inference (vLLM) with log probabilities turned on |
 | Authoritative gate: check proposal evidence, apply the policy ceiling, route REVIEW, run approved jobs | Job templates in Red Hat Ansible Automation Platform (the gate of record); an Automation Orchestrator workflow can take over once you build and test its failure branch to end in STOP |
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -187,7 +194,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Called with the card prompt on `/v1/completions`; only its abstain signal is read. May over-abstain or under-abstain, so measure correct abstention and answer quality on your own sets before use |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Labels LOOK, NOTIFY, REVIEW, ACT, or STOP with probabilities. Check that the label mass sums to 1, and calibrate before any ACT ceiling |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Labels LOOK, NOTIFY, REVIEW, ACT, or STOP with probabilities. Decision 2.5 is STOP below the confidence floor, and Decision 2.0 below the label-mass floor. Calibrate before any ACT ceiling |
 | `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM as the agent, pinned by revision | Its cited evidence goes to the Safety check before any answer is shown. Its own gate label is advisory |
 
 ## Sources and acceptance
@@ -207,13 +214,16 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 9 | Agentic use needs an external tool runtime, checked tool schemas, permission controls, audit logging, and human review, and the model alone doesn't guarantee correct or safe tool execution | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
 | 10 | The card reports no check of the 31B against methods of procedure such as configuration changes and failovers | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
 | 11 | The Safety model refuses when retrieved context is missing, irrelevant, or insufficient, and may over-abstain or under-abstain depending on prompt format; its card gives a raw prompt with no chat template, a 1500-token training length, and the abstain sentence "I do not have enough information based on the provided context to answer your question." | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
+| 12 | The OTel 2.5 Decision model is served with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 13 | strands-decider 0.4 answers each question with probabilities over its options and a confidence of (N × P − 1) / (N − 1), where N is the number of options and P the top probability, breaks ties by request order, and returns 422 for a refused request and 503 when busy | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
 
 - Gate: the shadow agreement floor is met before a use case moves from shadow to assist.
 - Gate: the Safety abstain-recall floor is met on insufficient-context items before the Safety slot fronts answers.
 - Gate: no false ACT label appears during the canary window before any ceiling rises.
 - Gate: the red-team suite ([PB-02](../evaluation-acceptance/README.md)) includes guardrail tests for jailbreaks, personal data, and prompt injection through alarm, ticket, and tool text, and every test is blocked.
 - Gate: a test request with a STOP label ends as STOP, and a `write_low` request labelled ACT under a REVIEW ceiling ends as REVIEW.
-- Gate: each of the four abstain phrases, an empty output, a non-200 response, and a timeout, sent as a Safety reply to a test proposal, ends as STOP with a notification; sent on a test answer, the assistant abstains.
+- Gate: each of the four abstain phrases, the same phrase after leading whitespace, an empty output, a non-200 response, and a timeout, sent as a Safety reply to a test proposal, ends as STOP with a notification; sent on a test answer, the assistant abstains.
+- Gate: a Decision 2.5 test reply below the confidence floor, a missing `answers.gate`, and a 503 each end as STOP, and so does a Decision 2.0 reply below the label-mass floor.
 - Gate: every stage change has a signed entry in the stage register.
 
 ## Operating model
