@@ -1826,6 +1826,178 @@ def test_intake_mermaid_capabilities():
     assert PRODUCT_TERMS.findall(fence) == []
 
 
+# ---------- intake: OTel 2.5 ----------
+
+# Renamed repos (owner decision) and their short revision pins. Short pins only:
+# the page carries no full commit hashes (test_intake_no_commit_hashes).
+OTEL_25_CHECKPOINTS = {
+    "OTel-2.5-LLM-30B": ("llm", "e9618317", "Muse Glimmer"),
+    "OTel-2.5-LLM-SFT-Checkpoint": ("llm", "d475a5b3", "Muse Glimmer"),
+    "OTel-2.5-Decison-26B-A4B": ("decision", "fd49a220", "strands-decider"),
+    "OTel-2.5-Embedding-740M": ("embedding", "072b21fa", "EmbeddingGemma 2"),
+    "OTel-2.5-Reranker-1B": ("reranker", "160a0f25", "llama-nemotron-rerank-1b-v2"),
+}
+OLD_25_IDS = ("OTel-2.5-LLM-GRPO-Checkpoint", "OTel-2.5-Embedding-Checkpoint",
+              "OTel-2.5-Reranker-Checkpoint", "OTel-2.5-Decison-Checkpoint")
+# Verbatim clause text, as read from the base Muse Glimmer USAGE_POLICY.md, the
+# Llama 3.2 licence and its Acceptable Use Policy (08.4-PREINTAKE.md).
+CRITICAL_INFRA = "Operation of critical infrastructure, transportation technologies, or heavy machinery"
+MUSE_LEAD_IN = ("Engage in, promote, incite, facilitate, or assist in the planning or development of "
+                "activities that present a risk of death or bodily harm to individuals, including use "
+                "of Muse Glimmer related to the following")
+LLAMA_LEAD_IN = MUSE_LEAD_IN.replace("Muse Glimmer", "Llama 3.2")
+LLAMA_NAMING = "include “Llama” at the beginning of any such AI model name"
+LLAMA_NOTICE = "Llama 3.2 is licensed under the Llama 3.2 Community License"
+MUSE_POLICY_URL = "https://huggingface.co/meta-models/Muse-Glimmer-30B/blob/main/USAGE_POLICY.md"
+LLAMA_LICENCE_URL = "https://dev.meta.ai/llama/llama3_2/license"
+LLAMA_AUP_URL = "https://dev.meta.ai/llama/llama3_2/use-policy"
+OPENMDW_URL = "https://openmdw.ai/license/1-1/"
+GSM8K = "GSM8K accuracy is 4.8 points below the base model."
+DECISION_REASON = "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+# A legal conclusion about telecom networks, in either direction.
+TELECOM_CONCLUSION = re.compile(
+    r"(appl(y|ies)|is|are|counts?|classed)\b[^.|]{0,40}\btelecom(munications)? networks?"
+    r"|telecom(munications)? networks?\b[^.|]{0,40}\b(are|is|count|classed)\b[^.|]{0,30}critical infrastructure",
+    re.I,
+)
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def test_intake_25_family_rows():
+    table = table_with_header(INTAKE, "Reference design", FAMILY_HEADER + ["Generation"])
+    head = table[0]
+    slot, gen, base, src = (head.index(c) for c in ("Slot", "Generation", "Base model", "Source"))
+    for repo, (want_slot, rev, want_base) in OTEL_25_CHECKPOINTS.items():
+        hits = [r for r in table[1:] if repo in r[head.index("OTel checkpoint")]]
+        assert hits, repo
+        row = hits[0]
+        assert want_slot in row[slot], row
+        assert row[gen] == "2.5", row
+        assert rev in " ".join(row), (repo, rev)
+        assert want_base in row[base], row
+        assert f"huggingface.co/farbodtavakkoli/{repo})" in row[src], row
+    # The 2.0 LLM and Decision rows and the 1.x rows stay for fallback tiers.
+    gens = {r[gen] for r in table[1:]}
+    assert {"2.0", "1.x", "2.5"} <= gens, gens
+    for old in OLD_25_IDS:
+        assert old not in body(INTAKE), old
+
+
+def test_intake_25_licence_rows_quote_the_clauses():
+    table = table_with_header(INTAKE, "Reference design", ["Licence", "What it says"])
+    rows = {r[0]: r for r in table[1:]}
+    names = " ".join(rows)
+    for want in ("OpenMDW-1.1", "Llama 3.2 Community License", "Llama 3.2 Acceptable Use Policy",
+                 "Muse Glimmer Usage Policy"):
+        assert want in names, want
+
+    def row(name: str) -> str:
+        return " | ".join(next(r for k, r in rows.items() if name in k))
+
+    muse, aup, llama, mdw = (row(n) for n in ("Muse Glimmer Usage Policy", "Acceptable Use Policy",
+                                              "Llama 3.2 Community License", "OpenMDW-1.1"))
+    assert MUSE_LEAD_IN in muse and CRITICAL_INFRA in muse and f"({MUSE_POLICY_URL})" in muse
+    assert LLAMA_LEAD_IN in aup and CRITICAL_INFRA in aup and f"({LLAMA_AUP_URL})" in aup
+    assert LLAMA_NAMING in llama and LLAMA_NOTICE in llama and f"({LLAMA_LICENCE_URL})" in llama
+    assert f"({OPENMDW_URL})" in mdw and "NVIDIA" in mdw
+    for clause_row in (muse, aup, llama):
+        assert "check with your legal team" in clause_row.lower(), clause_row
+
+
+def test_intake_25_reranker_and_embedding_facts():
+    text = _flat(body(INTAKE))
+    # Reranker: licence, naming and NOTICE gap, as facts.
+    assert "does not mention Llama" in text
+    assert re.search(r"Reranker repository ships no NOTICE file", text)
+    assert re.search(r"name does not start with “?Llama”?", text)
+    assert "nvidia/llama-nemotron-rerank-1b-v2" in text
+    # Embedding: no LICENSE file.
+    assert re.search(r"Embedding repository ships no LICENSE file", text)
+
+
+def test_intake_25_no_legal_conclusion_or_status_labels():
+    text = body(INTAKE)
+    assert not re.search(r"(?i)unverified|not validated", text)
+    assert not TELECOM_CONCLUSION.search(_flat(text)), TELECOM_CONCLUSION.search(_flat(text))
+
+
+@pytest.mark.parametrize(
+    ("text", "hit"),
+    [
+        ("The clause applies to telecom networks.", True),
+        ("Telecom networks are commonly classed as critical infrastructure.", True),
+        ("This page does not say whether the clause covers your network.", False),
+        ("Check with your legal team.", False),
+    ],
+)
+def test_telecom_conclusion_rule_cases(text, hit):
+    assert bool(TELECOM_CONCLUSION.search(text)) is hit
+
+
+def test_intake_25_evaluation_quote_and_open_items():
+    text = _flat(body(INTAKE))
+    assert GSM8K in text
+    assert "no other evaluation results are published" in text
+    table = table_with_header(INTAKE, "Reference design", ["Open item", "Gated file"])
+    items = _table_text(table[1:])
+    for want in ("decision_config.json", "adapter_info.json", "llama_bidirectional_model.py",
+                 "config_sentence_transformers.json", "USAGE_POLICY.md"):
+        assert want in items, want
+
+
+def test_intake_25_runtime_rows():
+    table = table_with_header(INTAKE, "Reference design", ["Checkpoint", "Prerequisite"])
+    rows = {r[0]: " | ".join(r) for r in table[1:]}
+
+    def row(name: str) -> str:
+        hits = [v for k, v in rows.items() if name in k]
+        assert hits, name
+        return hits[0]
+
+    assert "vLLM 0.28 or later" in row("OTel-2.5-LLM-30B")
+    dec = row("OTel-2.5-Decison-26B-A4B")
+    for want in ("strands-decider", "0.4", "upstream project", "loopback", "authentication", "gateway"):
+        assert want in dec, want
+    assert "vLLM 0.32 or later" in row("OTel-2.5-Embedding-740M")
+    rr = row("OTel-2.5-Reranker-1B")
+    assert "--trust-remote-code" in rr and "score template" in rr
+    for v in rows.values():
+        assert not re.search(r"(?i)\bsupported\b|support status", v), v
+
+
+def test_intake_25_selection_and_fallback():
+    table = table_with_header(INTAKE, "Reference design", ["Slot", "Pick when"])
+    dec = " | ".join(next(r for r in table[1:] if "decision" in r[0]))
+    assert DECISION_REASON in dec
+    for want in ("regional-96", "regional-48", "regional-2x48", "Decision 2.0"):
+        assert want in dec, want
+    emb = " | ".join(next(r for r in table[1:] if "embedding" in r[0]))
+    rr = " | ".join(next(r for r in table[1:] if "reranker" in r[0]))
+    for cell in (emb, rr):
+        assert "far-edge" in cell.lower() and "1.x" in cell, cell
+    assert "re-index" in emb
+    text = body(INTAKE)
+    assert not re.search(r"regional-80|80 GB regional|48/96 GB|48 and 96 GB", text)
+
+
+def test_intake_25_sources():
+    table = table_with_header(INTAKE, "Sources and acceptance", ["Claim", "Basis", "Source"])
+    src, basis = table[0].index("Source"), table[0].index("Basis")
+    urls = [f"https://huggingface.co/farbodtavakkoli/{repo}" for repo in OTEL_25_CHECKPOINTS]
+    urls += [MUSE_POLICY_URL, LLAMA_LICENCE_URL, LLAMA_AUP_URL, OPENMDW_URL,
+             "https://github.com/strands-labs/strands-decider/tree/v0.4.0"]
+    for url in urls:
+        hits = [r for r in table[1:] if f"({url})" in r[src]]
+        assert hits, url
+    for url in (MUSE_POLICY_URL, LLAMA_LICENCE_URL, LLAMA_AUP_URL, OPENMDW_URL):
+        assert all(r[basis] == "model card" for r in table[1:] if f"({url})" in r[src]), url
+    cited = re.findall(r"\]\((https?://[^)]+)\)", "\n".join(r[src] for r in table[1:]))
+    assert len(cited) == len(set(cited)), sorted(u for u in cited if cited.count(u) > 1)
+
+
 # ---------- compliance and operating model ----------
 
 COMPLIANCE = REPO_ROOT / "platform/compliance-operating-model/README.md"
