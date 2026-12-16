@@ -318,11 +318,13 @@ def test_copy_never_types_a_setup():
         needles.add(setup["label"].lower())
         if setup["accelerators"]:  # a CPU-only setup has no GPU memory size
             needles.add(f"{setup['accelerators']['memory_per_gpu_gb']} gb")
+    # One exception: the shared reason a 48 GB setup keeps Decision 2.0 is a fixed
+    # sentence used word for word in setups.yaml, the serving page and here.
     hits = [
         f"{'.'.join(path)}: {needle}"
         for path, text in _strings(_copy())
         for needle in needles
-        if needle in text.lower()
+        if needle in text.lower() and text != DECISION_REASON
     ]
     assert hits == []
 
@@ -486,3 +488,26 @@ def test_home_naming_note():
     note = _copy()["home"]["hero"]["notes"]["naming"]
     assert "formerly otel telco production blueprints" in note.lower()
     assert _words(note) <= LIMITS["notes"]
+
+
+# The shared reason a 48 GB setup keeps Decision 2.0, word for word in every place that gives it.
+DECISION_REASON = "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+
+
+def test_generation_copy():
+    copy = _copy()
+    models = copy["use_case"]["models"]
+    assert models["fallback"]["decision"] == DECISION_REASON
+    assert models["fallback"]["pooling_cpu"] == (
+        "This setup runs the 1.x model: vLLM lists no CPU support for the 2.5 model."
+    )
+    assert copy["use_case"]["fit"]["second_gpu"] == (
+        "Running Decision 2.5 here needs a second GPU, or the site stays on Decision 2.0."
+    )
+    assert "{checkpoint}" in models["chip"] and "{generation}" in models["chip"]
+    # Checkpoints sit only in the chip; the prose names slots.
+    assert "{checkpoint}" not in models["published"] and "{checkpoint}" not in models["operator_made"]
+    footnote = copy["use_case"]["fit"]["footnote"]
+    assert "smallest build" not in footnote.lower()
+    assert "generation" in footnote
+    assert copy["use_case"]["reasons"]["other-generation"]

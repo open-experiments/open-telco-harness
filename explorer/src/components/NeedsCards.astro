@@ -28,9 +28,11 @@ const groups = (own: Variant[], others: Variant[]) => {
   return out;
 };
 const model = (v: Variant) =>
-  v.operator_made
-    ? fill(m.operator_made, { precision: precision[v.precision] ?? v.precision, checkpoint: v.checkpoint })
-    : fill(m.published, { checkpoint: v.checkpoint });
+  v.operator_made ? fill(m.operator_made, { precision: precision[v.precision] ?? v.precision }) : m.published;
+// The checkpoint and its generation, for example "OTel-2.5-LLM-30B · 2.5".
+const chip = (v: Variant) => fill(m.chip, { checkpoint: v.checkpoint, generation: v.generation });
+// Why the setup keeps an older generation: Decision on the 48 GB setups, pooling slots on the CPU setup.
+const fallbackNote = (v: Variant) => (v.role === 'decision' ? m.fallback.decision : m.fallback.pooling_cpu);
 ---
 <div class="needs-grid">
   <div class="need-card">
@@ -50,7 +52,14 @@ const model = (v: Variant) =>
                 </th>
               </tr>
               {group.rows.map((v) => (
-                <tr><th scope="row">{v.slot_name}</th><td>{model(v)}</td></tr>
+                <tr>
+                  <th scope="row">{v.slot_name}</th>
+                  <td>
+                    <span class="model-chip" data-generation={v.generation}>{chip(v)}</span>
+                    <span class="model-note">{model(v)}</span>
+                    {v.fallback && <span class="fallback-note">{fallbackNote(v)}</span>}
+                  </td>
+                </tr>
               ))}
             </tbody>
           ))}
@@ -103,6 +112,13 @@ const model = (v: Variant) =>
     font-size: var(--text-label); font-weight: var(--weight-bold); line-height: var(--leading-label);
   }
   .tag { margin-left: var(--space-sm); }
+  .model-chip {
+    display: inline-block; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-sm);
+    background: var(--color-surface-2); color: var(--color-text);
+    font-size: var(--text-label); line-height: var(--leading-label); overflow-wrap: anywhere;
+  }
+  .model-note, .fallback-note { display: block; margin-top: var(--space-xs); }
+  .fallback-note { color: var(--color-text-muted); }
   .group-note { display: block; margin-top: var(--space-xs); color: var(--color-text-muted); font-weight: var(--weight-regular); }
   @media (max-width: 1023px) {
     .needs-grid { grid-template-columns: 1fr; }

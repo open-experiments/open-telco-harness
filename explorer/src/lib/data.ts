@@ -39,11 +39,18 @@ export interface SlotRef {
   slot_name: string;
 }
 
+/** A tier card slot: the checkpoint and OTel generation of the build it runs. */
+export interface TierSlot extends SlotRef {
+  checkpoint?: string;
+  generation?: string;
+  fallback?: boolean;
+}
+
 export interface TierCard {
   tier: string;
   used: boolean;
   matches_setup: boolean;
-  slots: SlotRef[];
+  slots: TierSlot[];
   note: string;
 }
 
@@ -77,6 +84,10 @@ export interface Variant {
   tier: string;
   variant_id: string;
   checkpoint: string;
+  /** OTel generation of the build: "2.5", "2.0", or "1.x". */
+  generation: string;
+  /** True when the setup keeps an older generation than the recipe declares. */
+  fallback: boolean;
   precision: string;
   operator_made: boolean;
   model_card: string;
@@ -120,6 +131,8 @@ export interface State {
   tiers: TierCard[];
   /** False when no slot of the use case runs at the setup's tier. */
   runs_here: boolean;
+  /** True when Decision 2.5 and the large LLM share a regional GPU that is too tight. */
+  second_gpu_note: boolean;
   fit: FitEntry[];
   cpu_fit: CpuFit | null;
   flags: Flag[];

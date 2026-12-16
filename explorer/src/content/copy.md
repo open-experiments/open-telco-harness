@@ -312,7 +312,9 @@ use_case:
       # Too tight with every FP8 build on this GPU already in use.
       too-tight-after-fp8: Even with FP8 builds, the slots are too big. Use smaller slots, a GPU with more memory, or move a slot to core.
     # {fits} and {tight} are the band edges from data/serving/setups.yaml fit_bands.
-    footnote: "Estimate: the smallest build of each slot, weights only. Leave room for the KV cache. Fits: {fits}% or less. Tight: up to {tight}%. Too tight: over {tight}%."
+    footnote: "Estimate: weights only, for each slot's model in the generation the recipe declares, or the older one this setup falls back to. Leave room for the KV cache. Fits: {fits}% or less. Tight: up to {tight}%. Too tight: over {tight}%."
+    # Under the fit bars when Decision 2.5 and the large LLM share a regional GPU that is too tight (second_gpu_note).
+    second_gpu: "Running Decision 2.5 here needs a second GPU, or the site stays on Decision 2.0."
     # CPU-only setup (cpu_fit in the JSON): no bar and no percent. {gb} is
     # cpu_fit.weights_gb; {slots} joins the slot names with advanced.list_and.
     cpu:
@@ -391,6 +393,8 @@ use_case:
     # The option helps this use case only through slots that run at another tier.
     helps-at-core: For this use case, it helps only the slots that run at the core.
     helps-at-regional: For this use case, it helps only the slots that run at the regional site.
+    # The option is written for another OTel generation of its slots' models.
+    other-generation: Written for another generation of this slot's model.
   # Source links read their labels from the serving page Sources table.
   sources:
     separator: " · "
@@ -410,14 +414,21 @@ use_case:
       gate: Gate outcome
       approver: Who approves
   models:
-    published: "{checkpoint}, pinned by revision"
+    # Chip in each Models row and on each tier card slot: the checkpoint and its OTel generation.
+    chip: "{checkpoint} · {generation}"
+    published: Pinned by revision.
     # Under the tier heading for slots that run at another tier than the chosen setup.
     other_tier:
       far-edge: Sized for the far-edge site's own hardware.
       regional: Sized for the regional site's own GPUs. Pick a regional setup to see the builds that fit.
       core: Runs at the core on the published builds. Pick a core setup to see its settings.
     # {precision} is FP8, or W4A16 for an Ampere build.
-    operator_made: "Operator-made {precision} build of {checkpoint}. Build it with LLM Compressor and register it, pinned by digest."
+    operator_made: "Operator-made {precision} build. Build it with LLM Compressor and register it, pinned by digest."
+    # Under a Models row whose setup keeps an older generation (fallback in the JSON):
+    # decision for the Decision slot, pooling_cpu for Embedding and Reranker on the CPU setup.
+    fallback:
+      decision: "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+      pooling_cpu: "This setup runs the 1.x model: vLLM lists no CPU support for the 2.5 model."
     precision:
       fp8: FP8
       w4a16: W4A16

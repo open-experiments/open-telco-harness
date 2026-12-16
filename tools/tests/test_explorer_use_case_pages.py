@@ -23,8 +23,9 @@ from tools.tests.conftest import REPO_ROOT
 from tools.tests.test_explorer_pages import BASE, COPY_PATH, _data, _Node, _Tree
 
 # Provisional uncompressed ceiling per built use-case page, in kilobytes. Set to the
-# measured maximum plus 25%, rounded up to the next 25 KB, capped at 400.
-PAGE_SIZE_LIMIT_KB = 350
+# measured maximum plus 25%, rounded up to the next 25 KB, capped at 400. At the
+# cap since the generation chips, with alarm triage near 360 KB once it runs OTel 2.5.
+PAGE_SIZE_LIMIT_KB = 400
 FRAMEWORK_INDEX = REPO_ROOT / "framework/index.md"
 SECTION_IDS = ["why", "setup", "needs", "recipe"]
 PLAYBOOKS = "https://github.com/openshift-psap/inference-playbooks/"
@@ -312,8 +313,26 @@ def test_tier_cards_match_state(explorer_dist, data, copy):
                 assert tier["note"] in text
                 tagged = copy["use_case"]["tiers"]["your_setup"] in text
                 assert tagged == tier["matches_setup"], (key, tier["tier"])
+                chip = copy["use_case"]["models"]["chip"]
                 for slot in tier["slots"]:
                     assert slot["slot_name"] in text
+                    # Each slot names the checkpoint and generation it runs, from the data.
+                    label = chip.replace("{checkpoint}", slot["checkpoint"]).replace("{generation}", slot["generation"])
+                    assert label in text, (key, tier["tier"], slot["role"])
+
+
+@pytest.mark.site_output
+def test_second_gpu_note_follows_state(explorer_dist, data, copy):
+    # The second-GPU line shows exactly where Decision 2.5 and the large LLM overfill a regional GPU.
+    line = copy["use_case"]["fit"]["second_gpu"]
+    for uc in data["use_cases"]:
+        tree = _page(explorer_dist, uc)
+        for key, _, state in _states(uc):
+            notes = _in_parts(tree, key, lambda n: n.has_class("second-gpu-note"))
+            if state["second_gpu_note"]:
+                assert len(notes) == 1 and notes[0].text() == line, (uc["slug"], key)
+            else:
+                assert notes == [], (uc["slug"], key)
 
 
 @pytest.mark.site_output
@@ -540,7 +559,7 @@ def test_option_cards(explorer_dist, data, copy):
 
 # Words that name a slot in card text, matched case-sensitively.
 SLOT_WORDS = {
-    "llm-large": r"\b(?:31B|large LLM)\b",
+    "llm-large": r"\b(?:3[01]B|large LLM)\b",
     "llm-small": r"\bsmall LLM\b",
     "decision": r"\bDecision\b",
     "safety": r"\bSafety\b",
@@ -631,18 +650,24 @@ def test_model_variants(explorer_dist, data, copy):
                 assert copy["use_case"]["tiers"]["your_setup"] in groups[0].text()
             for tier in dict.fromkeys(v["tier"] for v in others):
                 assert models["other_tier"][tier] in text, (key, tier)
-            for variant in others:
+            for variant in state["variants"] + others:
                 assert variant["slot_name"] in text
-                assert models["published"].replace("{checkpoint}", variant["checkpoint"]) in text
-            for variant in state["variants"]:
-                assert variant["slot_name"] in text
+                # The chip names the checkpoint and generation the data chose for this state.
+                chip = models["chip"].replace("{checkpoint}", variant["checkpoint"])
+                assert chip.replace("{generation}", variant["generation"]) in text, (key, variant)
                 if variant["operator_made"]:
-                    template = models["operator_made"].replace(
-                        "{precision}", models["precision"][variant["precision"]]
-                    )
+                    note = models["operator_made"].replace("{precision}", models["precision"][variant["precision"]])
                 else:
-                    template = models["published"]
-                assert template.replace("{checkpoint}", variant["checkpoint"]) in text, (key, variant)
+                    note = models["published"]
+                assert note in text, (key, variant)
+            for variant in others:
+                assert variant["operator_made"] is False and variant["fallback"] is False
+            fallbacks = [v for v in state["variants"] if v["fallback"]]
+            for variant in fallbacks:
+                reason = models["fallback"]["decision" if variant["role"] == "decision" else "pooling_cpu"]
+                assert reason in text, (key, variant["role"])
+            if not fallbacks:
+                assert not any(r in text for r in models["fallback"].values()), key
 
 
 @pytest.mark.site_output

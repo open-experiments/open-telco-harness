@@ -10,9 +10,13 @@ interface Props {
   tiers: TierCard[];
   fit: FitEntry[];
   cpuFit?: CpuFit | null;
+  /** Decision 2.5 and the large LLM share a regional GPU that is too tight. */
+  secondGpu?: boolean;
 }
 
-const { tiers, fit, cpuFit = null } = Astro.props;
+const { tiers, fit, cpuFit = null, secondGpu = false } = Astro.props;
+const chip = (checkpoint: string, generation: string) =>
+  fill(copy.use_case.models.chip, { checkpoint, generation });
 const labels = copy.home.gallery.filters.tiers;
 const footnote = fill(copy.use_case.fit.footnote, { fits: fitBands.fits_max_pct, tight: fitBands.tight_max_pct });
 const cpuLine = cpuFit
@@ -33,10 +37,22 @@ const cpuLine = cpuFit
         {tier.matches_setup && <span class="tag your-setup">{copy.use_case.tiers.your_setup}</span>}
       </p>
       {tier.slots.length > 0 && (
-        <ul class="tags">{tier.slots.map((slot) => <li class="tag">{slot.slot_name}</li>)}</ul>
+        <ul class="tags">
+          {tier.slots.map((slot) => (
+            <li class="tag">
+              {slot.slot_name}
+              {slot.checkpoint && slot.generation && (
+                <span class="slot-chip" data-generation={slot.generation}>{chip(slot.checkpoint, slot.generation)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       <p class="tier-note">{tier.note}</p>
       {tier.matches_setup && tier.tier === 'regional' && fit.map((entry) => <FitBar entry={entry} />)}
+      {tier.matches_setup && tier.tier === 'regional' && secondGpu && (
+        <p class="second-gpu-note">{copy.use_case.fit.second_gpu}</p>
+      )}
       {tier.matches_setup && cpuFit && <p class="cpu-fit">{cpuLine}</p>}
     </li>
   ))}
@@ -68,6 +84,8 @@ const cpuLine = cpuFit
     font-size: var(--text-label); line-height: var(--leading-label);
   }
   .unused .tag { background: var(--color-surface); }
+  .slot-chip { display: block; color: var(--color-text-muted); overflow-wrap: anywhere; }
+  .second-gpu-note { margin: 0; font-weight: var(--weight-bold); }
   .your-setup { font-weight: var(--weight-bold); }
   .tier-note { margin: 0; }
   .cpu-fit { margin: 0; font-weight: var(--weight-bold); }
