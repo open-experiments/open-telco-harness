@@ -32,11 +32,11 @@ card:
   audience: "Revenue assurance teams, approvers, and risk owners"
   measures: ["Time to work a flagged case", "Proposals accepted by approvers"]
   risk: "A wrong hold blocks a genuine customer, so an approver signs off each one."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", decision: "2.0"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", safety: "1.x", decision: "2.5"}
 placement:
   far-edge: {runs: [], note: "Not used: billing records stay in central systems."}
   regional: {runs: ["safety", "decision", "llm-small"], note: "The Safety check, the gate label, and routine case notes run here."}
-  core: {runs: ["llm-large"], note: "The large LLM explains complex cases and drafts each proposal."}
+  core: {runs: ["llm-large"], note: "The large LLM explains complex cases."}
 idea:
   why: "It explains cases your own detection model flags, a task a general LLM already handles; telecom-standards training adds little here."
   promote:
@@ -60,7 +60,7 @@ Any gain is a target, measured against a shadow-stage baseline.
 
 1. An analyst opens a case your fraud or revenue assurance system flagged. Before any billing read, the lawful-basis service checks the purpose, and anything but `granted` stops the flow.
 2. The runtime calls the tools in a fixed order, so the LLM gets no tools. The detection tool returns the score, your category, and reason codes; the billing tool returns aggregates over a fixed window.
-3. The small LLM explains the flag from those facts and cites each one; it never scores a case or says fraud occurred. The 31B explains instead on an "explain in depth" request, or when the small LLM returns an error, times out, or returns nothing.
+3. The small LLM explains the flag from those facts and cites each one; it never scores a case or says fraud occurred. The large LLM explains instead on an "explain in depth" request, or when the small LLM returns an error, times out, or returns nothing.
 4. Safety checks whether the cited facts are enough evidence. On an abstain, the explanation is withheld and the missing facts are listed.
 5. The analyst picks a case note, an escalation, a clear, a charge hold, or an account bar. The runtime builds the request from typed facts, and the [decision gate](../../../architecture/decision-gate.md) decides it.
 6. Your fraud system's own automatic actions stay outside this flow, and the re-check stops a request when one already applies.
@@ -118,27 +118,26 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
     An output of "I do not have enough information based on the provided context to answer your question." would withhold the explanation.
 
-3. **Label the escalation.** `decision`: `POST /v1/chat/completions`, with `temperature: 0`, `max_tokens: 1`, `logprobs`, and `top_logprobs`, on a State the gate job builds from the verified `call-91` record. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+3. **Label the escalation.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a State the gate job builds from the verified `call-91` record. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence\":{\"category\":\"premium_rate_spike\",\"detection_score\":0.72,\"reason_codes\":[\"PRS_VOLUME\",\"NIGHT_PATTERN\"],\"existing_bar\":false},\"proposed_step\":{\"capability\":\"ra.escalate_case\",\"risk_class\":\"write_low\",\"summary\":\"Escalate case case-9024 to the fraud team\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence": {"category": "premium_rate_spike", "detection_score": 0.72, "reason_codes": ["PRS_VOLUME", "NIGHT_PATTERN"], "existing_bar": false},
+       "proposed_step": {"capability": "ra.escalate_case", "risk_class": "write_low", "summary": "Escalate case case-9024 to the fraud team"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any escalation", "NOTIFY": "Note the case; escalate nothing", "REVIEW": "A person approves the escalation first", "ACT": "Escalate the case within policy", "STOP": "Block the escalation"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "C"},
-      "logprobs": {"content": [{"token": "C", "logprob": -0.2877,
-        "top_logprobs": [{"token": "C", "logprob": -0.2877}, {"token": "D", "logprob": -1.6094}, {"token": "B", "logprob": -3.5066}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "REVIEW",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.03, "REVIEW": 0.75, "ACT": 0.2, "STOP": 0.01}, "confidence": 0.6875}},
+     "usage": {"input_tokens": 284, "output_tokens": 1}, "latency_ms": 79.6}
     ```
 
-    REVIEW 0.75 under a REVIEW ceiling gives REVIEW at the [decision gate](../../../architecture/decision-gate.md).
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. REVIEW under a REVIEW ceiling gives REVIEW.
 
 ### Safety valves
 
-- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case. A Safety abstain never triggers the 31B fallback.
+- The runtime and the gate job run the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, an error, a timeout, or an over-length prompt withholds the explanation, or stops the request and notifies the case. A Safety abstain never triggers the large LLM fallback.
 - A clear proposed above your clear ceiling is STOP, with no Decision call. The gate job reads the score from its own verified record, never from the request.
 - Safety checks the evidence, not the proposal. The ceiling, the Decision label, typed request fields, and the approver catch a wrong hold or clear.
 
@@ -156,7 +155,8 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core for the 31B under Distributed Inference with llm-d | Serves Safety, Decision, and the LLM, each pinned by revision, and can serve your detection model |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core for the large LLM under Distributed Inference with llm-d | Serves Safety, Decision 2.0 on the 48 GB setups, and the LLM, each pinned by revision, and can serve your detection model |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional | Authorizes each tool call under the deny-unless-allowed rule |
 | Shared [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) server and job templates in Red Hat Ansible Automation Platform | Deploy | Core | Take `submit_action_request` with the lock, and run the gate of record: Safety check, hold rules, skip table, Decision call, approval node, and audit |
 | Automation Orchestrator for Red Hat Ansible Automation Platform | Deploy | Core | Your Automation Orchestrator gate workflow takes over once you build and test its failure branch to end in STOP |
@@ -170,23 +170,25 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 ## What you need
 
-- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Detection model: your own fraud or revenue assurance model scores every case and runs as a tool; the LLM explains its output and never computes a score
 - [ ] Integrations: read-only tools for the detection model and billing records through the MCP gateway, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
 - [ ] Controls: your own leakage and fraud categories; this entry cites no industry framework
 - [ ] Privacy: the [PB-10 privacy map](../../../platform/compliance-operating-model/README.md#privacy-map-for-gdpr-and-eprivacy) for the subscriber billing data the tools read
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Placement: the regional site runs Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the small LLM and the Safety slot with their own pinned revisions and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -213,11 +215,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Gap | What you add | Source |
 |---|---|---|
 | Fraud signal | Your own fraud or revenue assurance model, served and called as a tool, so the model scores and the LLM explains, as course 202 teaches | [Agent-school 202 Fraud Triage](https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/202-fraud-triage/README.md) |
-| Billing data | Per-case aggregates from TMF635 and TMF678 or your mediation store, rating system, or data warehouse, read through checked tools, because the card's training leaves out OSS/BSS workflow tooling | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Hold and escalate | Every hold and escalation sent to an approver, because the card asks for human review in high-impact use | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| Gate labels | A gate set of past cases labelled by your analysts, because the Decision label probabilities aren't calibrated for your workload | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| Billing data | Per-case aggregates from TMF635 and TMF678 or your mediation store, rating system, or data warehouse, read through checked tools, because the large LLM is trained on telecom tool calls but no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Hold and escalate | Every hold and escalation sent to an approver, because the card asks you to verify generated content before operational use | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Gate labels | A gate set of past cases labelled by your analysts, because the Decision slot turns label probabilities into decisions through a confidence floor you calibrate | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | Clear class | Whether clearing stays `write_low`, and where your clear ceiling sits, set by your risk owner on past cases, because a wrong clear lets a leak continue | [Agent-school 202 Fraud Triage](https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/202-fraud-triage/README.md) |
-| Language scope | Tests in every language your analysts read cases in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your analysts read cases in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -239,6 +241,7 @@ Every action class begins at the shadow stage, where the outcome is LOOK. A conf
 |---|---|---|---|
 | LLM groundedness floor | The lowest share of case explanation lines that the model output and records support | Risk owner, with subject-matter expert (SME) review | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md): score SME-checked explanations of past cases with a calibrated judge |
 | Decision false-ACT budget | The highest false-ACT rate accepted on clearances, holds, and escalations | Risk owner | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md#false-act-method): use the false-ACT method on a gate set of past cases |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Ceiling for low-risk writes | The highest outcome for clearances and escalations | Risk owner | Raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for charge holds and account bars | Risk owner | Keep it at REVIEW until the risk owner signs off on canary evidence |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | Check approval times and overrides per class in the trace |
@@ -252,15 +255,16 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out operator engineering artifacts, such as customer and equipment configuration records, and OSS/BSS workflow tooling | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The tool-use training holds general examples only, and agentic use needs an external tool runtime with checked tool schemas and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 3 | For high-impact operational use, deploy the 31B with retrieval, source attribution, validation checks, and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 4 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 5 | Use the Decision model's label probabilities for confidence thresholds and routing; serve it on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | Verify generated telecom content before operational or customer-facing use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The large LLM's card asks you to pin a model revision, because the weights may be updated over time | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 5 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence for thresholds and routing, and needs about 52 GB on one GPU | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 6 | The Safety model is trained to refuse when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 7 | Course 202 builds an agent that calls a trained fraud model as a tool and routes each case to clear, hold, or escalate, with human approval on escalation | project documentation | [Agent-school 202 Fraud Triage](https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/202-fraud-triage/README.md) |
 | 8 | TMF635 `ProductUsage` carries the usage type, usage characteristics, rated price, status, and related party of each usage record | project documentation | [TMF635 Usage Management API](https://github.com/tmforum-apis/TMF635_UsageManagement/blob/master/TMF635-Product_Usage_Management-v5.0.0.oas.yaml) |
 | 9 | TMF678 carries customer bills and applied billing rates, including billed state and amounts | project documentation | [TMF678 Customer Bill API](https://github.com/tmforum-apis/TMF678_CustomerBill/blob/master/TMF678-CustomerBill-v5.0.0.oas.yaml) |
+| 10 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 
 ## Deploy and verify
 
@@ -268,7 +272,7 @@ Apply these steps in order, in the shadow stage first.
 
 1. Have your data protection officer record the purpose and lawful basis, and supply your category list and reason-code table.
 2. Wrap your detection model and billing aggregates in the two tool servers on the MCP gateway.
-3. Deploy Safety, Decision, the small LLM, and the 31B, each pinned by revision.
+3. Deploy Safety, Decision, the small LLM, and the large LLM, each pinned by revision, and run a fixed-input output check and the Decision golden vectors.
 4. Load the capability register with your clear ceiling and approver roles, have each owner set the Governance parameters, and run the [PB-02](../../../platform/evaluation-acceptance/README.md) acceptance on past cases.
 
 | Check | PB-02 gate or parameter |
@@ -286,8 +290,8 @@ Apply these steps in order, in the shadow stage first.
 - It never holds a charge or bars an account on its own; an approver accepts every clear, hold, bar, and escalation.
 - It draws no conclusion that a customer committed fraud; analysts and your legal team do.
 - Whether case aggregates may reach the shared regional pools is an open point for your data protection officer; the alternative is serving those slots at the core.
-- The Decision label probabilities stay uncalibrated until you calibrate them on your cases.
-- The quality claims cover English only; other languages need their own evaluation.
+- The Decision confidence floor needs calibration on your cases.
+- The cards' evaluation covers English only; other languages need their own evaluation.
 
 ## Contribute
 

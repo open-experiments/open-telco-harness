@@ -33,7 +33,7 @@ card:
   audience: "Care agents, care operations, the data protection officer, and risk owners"
   measures: ["Average handling time", "First-contact resolution"]
   risk: "It reads device data tied to a customer, so consent is checked first."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", decision: "2.5"}
 placement:
   far-edge: {runs: [], note: "Not used: diagnostics arrive through the device management platform."}
   regional: {runs: ["embedding", "reranker", "safety", "decision", "llm-small"], note: "Retrieval, the Safety check, the gate label, and routine suggestions run here."}
@@ -55,7 +55,7 @@ The KPIs are average handling time and first-contact resolution; any gain is a t
 1. The care agent opens a case with a contact reason such as `slow_internet`. Before any gateway read, the consent and lawful-basis service checks the basis your data protection officer recorded, and the tools refuse a case without a `granted` result.
 2. The runtime makes fixed reads, so the LLM gets no tools. An outage check runs first, then gateway, line, Wi-Fi, and client reads; a rule adds a neighbour scan or a ping when a threshold fires.
 3. Embedding and the Reranker rank care articles within the rule table's candidate set.
-4. The small LLM drafts a cited suggestion. The 31B drafts on "explain in depth" or when the small LLM fails.
+4. The small LLM drafts a cited suggestion. The large LLM drafts on "explain in depth" or when the small LLM fails.
 5. Safety checks whether the cited evidence suffices. On an abstain, the care agent sees the findings and what was missing.
 6. The care agent talks to the customer and may pick a fix that a cited article maps to a capability. The runtime builds the action request, and the [decision gate](../../../architecture/decision-gate.md) decides it.
 
@@ -88,17 +88,17 @@ In `case-8862`, the line is fine, but the 2.4 GHz radio of `gw-4417` is 87 perce
 
 Each suggestion makes four model calls, five on small-LLM fallback. A channel change adds one Safety and one Decision call per request, and a `write_high` reboot one Safety call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with replicas reserved for the gate job.
 
-1. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`.
+1. **Embed the query.** `embedding`: `POST /v1/embeddings` with the query prefix; articles carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["Wi-Fi slow in the evenings, line is fine"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: Wi-Fi slow in the evenings, line is fine"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0164, -0.0302, 0.0371]}]}
     ```
 
-2. **Rerank the articles.** `reranker`: `POST /rerank`, with `query`, `documents`, and `top_n`.
+2. **Rerank the articles.** `reranker`: `POST /rerank`.
 
     ```json
     {"model": "otel-reranker", "query": "Wi-Fi slow in the evenings, line is fine", "documents": ["Care article ca-431: Congested 2.4 GHz channel. Turn on automatic channel selection or move to a less used channel …", "Care article ca-402: Weak signal in far rooms …", "Care article ca-377: Line sync below plan rate …"], "top_n": 2}
@@ -133,23 +133,22 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 
     On a `pending` scan, "I do not have enough information based on the provided context to answer your question." would mean STOP.
 
-5. **Label the channel change.** `decision`: `POST /v1/chat/completions`, with `temperature: 0`, `max_tokens: 1`, `logprobs`, and `top_logprobs`. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+5. **Label the channel change.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field. It runs only on a `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence\":{\"band\":\"2.4GHz\",\"channel\":6,\"auto_channel\":false,\"utilisation_pct\":87,\"neighbours_same_channel\":7,\"gateway_online\":true},\"proposed_step\":{\"capability\":\"gw.wifi_auto_channel\",\"risk_class\":\"write_low\",\"summary\":\"Turn on automatic channel selection on the 2.4 GHz radio of gw-4417\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence": {"band": "2.4GHz", "channel": 6, "auto_channel": false, "utilisation_pct": 87, "neighbours_same_channel": 7, "gateway_online": true},
+       "proposed_step": {"capability": "gw.wifi_auto_channel", "risk_class": "write_low", "summary": "Turn on automatic channel selection on the 2.4 GHz radio of gw-4417"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any change", "NOTIFY": "Note the case; change nothing", "REVIEW": "A person approves the change first", "ACT": "Change the channel setting within policy", "STOP": "Block the change"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "D"},
-      "logprobs": {"content": [{"token": "D", "logprob": -0.4005,
-        "top_logprobs": [{"token": "D", "logprob": -0.4005}, {"token": "C", "logprob": -1.2379}, {"token": "B", "logprob": -3.912}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.02, "REVIEW": 0.29, "ACT": 0.67, "STOP": 0.01}, "confidence": 0.5875}},
+     "usage": {"input_tokens": 318, "output_tokens": 1}, "latency_ms": 84.2}
     ```
 
-    ACT 0.67 against a REVIEW ceiling gives REVIEW at the [decision gate](../../../architecture/decision-gate.md).
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. ACT against a REVIEW ceiling gives REVIEW.
 
 ### Output and destination
 
@@ -181,8 +180,9 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
 | Device management platform: TR-069 ACS, TR-369 Controller, or both, your choice | Deploy | Your data center | Reads and changes gateway parameters. Only the fix playbooks hold its write credential |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Safety, Decision, and the small LLM, each pinned by revision |
-| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the 31B, pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Safety, Decision 2.0 on the 48 GB setups, and the small LLM, each pinned by revision |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
+| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the large LLM, pinned by revision |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional | Authorizes each tool call under the deny-unless-allowed rule and scopes each tool server's token |
 | Shared [`tmf-assurance`](../../../platform/integration/README.md#tmf-assurance) and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) servers | Deploy | Regional; the intake at the core | Answer the outage read; take `submit_action_request` with the lock and dedup |
 | Job templates in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Run the gate of record: Safety check, skip table, Decision call, approval node, fix job, and audit |
@@ -197,26 +197,31 @@ Each suggestion makes four model calls, five on small-LLM fallback. A channel ch
 
 ## What you need
 
-- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), and quality operations ([PB-09](../../../platform/quality-operations/README.md))
 - [ ] Consent: consent or another lawful basis your data protection officer records, mapped to the [PB-10 privacy map](../../../platform/compliance-operating-model/README.md#privacy-map-for-gdpr-and-eprivacy)
 - [ ] Corpora: a usage-rights entry per care article set in the [PB-05 corpus register](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)
 - [ ] Embedding revision: a new checkpoint forces a re-index, so record it with the index
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin the small LLM and Safety separately, with no tool-calling flags, and serve Safety and the Reranker without `--trust-remote-code`.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Pin the small LLM and Safety separately, with no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -242,14 +247,14 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Device data | Gateway and Wi-Fi configuration and diagnostics from your device management platform, because the card's training leaves out customer and equipment configuration records | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Device tools | Read-only diagnostic tools with checked schemas over your device manager's own northbound API, because the card asks for an external tool runtime | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
+| Device data | Gateway and Wi-Fi configuration and diagnostics from your device management platform, because the card's training sources list no customer or equipment configuration records | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Device tools | Read-only diagnostic tools with checked schemas over your device manager's own northbound API, because the large LLM is trained on telecom tool calls but no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Consent | The customer's consent, or another lawful basis your data protection officer records, before each read, because TR-369 expects device data to reach only parties the user enabled | [TR-369 specification](https://usp.technology/specification/index.html) |
 | Reboot class | Whether any gateway reboot counts as `write_low`, listed by your risk owner from vendor documentation; until then it stays `write_high`, because TR-069 says the Reboot method calls for extreme caution | [TR-069 specification](https://www.broadband-forum.org/pdfs/tr-069-1-6-1.pdf) |
 | Line and history sources | The ONT or OLT source for fibre line health, and Bulk Data or Wi-Fi history for evening faults; without them those findings are `unknown` | [TR-181 data model](https://usp-data-models.broadband-forum.org/tr-181-2-22-0-usp.html) |
-| Care-agent scope | A care agent between every suggestion and the customer, with no customer-facing stage, because the card asks for human review in high-impact use | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| Evaluation | A golden set of your own resolved broadband cases, labelled by care SMEs, because the card's tool-use training holds no telecom examples | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| Language scope | Tests in every language your care agents work in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Care-agent scope | A care agent between every suggestion and the customer, with no customer-facing stage, because the card asks you to verify generated content before customer-facing use | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Evaluation | A golden set of your own resolved broadband cases, labelled by care SMEs, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Language scope | Tests in every language your care agents work in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -270,6 +275,7 @@ A confirmed false ACT drops the class back one stage, as [PB-06](../../../platfo
 | Embedding and Reranker recall-at-k floor | The lowest share of cases with a correct care article in the top results | Platform team, with subject-matter expert (SME) review | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md): label relevant articles for past cases |
 | Safety abstain-recall floor | The lowest share of insufficient-context items where the Safety slot abstains | Risk owner, with SME review | Remove the relevant diagnostics from items and measure correct abstention |
 | Decision false-ACT budget | The highest false-ACT rate accepted on remote fixes | Risk owner | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md#false-act-method): use the false-ACT method on a gate set of past fixes |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Ceiling for low-risk writes | The highest outcome for channel changes | Risk owner | Raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for gateway reboots | Risk owner | Keep it at REVIEW until the risk owner signs off on canary evidence |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | Check approval times and overrides per class in the trace |
@@ -283,17 +289,18 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out operator engineering artifacts, such as customer and equipment configuration records, and OSS/BSS workflow tooling | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The tool-use training holds general examples only, and agentic use needs an external tool runtime with checked tool schemas and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 3 | For high-impact operational use, deploy the 31B with retrieval, source attribution, validation checks, and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 4 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 5 | Use the Decision model's label probabilities for confidence thresholds and routing; serve it on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, its training sources list no customer or equipment configuration records, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | Verify generated telecom content before operational or customer-facing use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 5 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence for thresholds and routing, and needs about 52 GB on one GPU | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 6 | The Safety model is trained to refuse when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 7 | TR-369 is a protocol to manage, monitor, and troubleshoot connected devices and home network links, including for customer support | project documentation | [TR-369 User Services Platform](https://usp.technology/) |
 | 8 | TR-369 access control and authorization aim to let only parties the user enabled use device data | project documentation | [TR-369 specification](https://usp.technology/specification/index.html) |
 | 9 | TR-069 says the Reboot method calls for use of extreme caution, and a gateway reports a finished diagnostic test with a separate event | project documentation | [TR-069 specification](https://www.broadband-forum.org/pdfs/tr-069-1-6-1.pdf) |
 | 10 | TR-181 defines the Wi-Fi radio statistics, the neighbouring-network diagnostic and IP ping as asynchronous commands, and channel utilisation in the Wi-Fi Data Elements tree | project documentation | [TR-181 data model](https://usp-data-models.broadband-forum.org/tr-181-2-22-0-usp.html) |
 | 11 | A workflow approval node can expire after a time you set, and the request is then automatically denied | Red Hat guidance | [Using automation execution](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html-single/using_automation_execution/index) |
+| 12 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 
 ## Deploy and verify
 
@@ -302,7 +309,7 @@ Apply these steps in order, in the shadow stage first.
 1. Record the lawful basis with your data protection officer, and connect the lawful-basis service to the care desktop.
 2. Build `gw-diag-ro` on your device manager's northbound API, with both accounts, the ping targets, and the scan allow-list.
 3. Register and index the care articles.
-4. Deploy the five slots with the flags from What you need, each pinned by revision.
+4. Deploy the five slots with the flags from What you need, each pinned by revision, and run a fixed-input output check and the Decision golden vectors.
 5. Load the capability register, the approval workflow with its self-approval block, and the Governance parameters, then run the [PB-02](../../../platform/evaluation-acceptance/README.md) acceptance.
 
 | Check | PB-02 gate or parameter |
@@ -321,6 +328,6 @@ Apply these steps in order, in the shadow stage first.
 - It never serves customers directly; the care agent talks to the customer, and a team lead approves every remote fix.
 - It reads diagnostics only after a recorded lawful basis, and draws no legal conclusion on which one holds.
 - A fault no registered care article covers ends in an abstention.
-- The Decision label probabilities stay uncalibrated until you calibrate them on your cases.
+- The Decision confidence floor needs calibration on your cases.
 - The neighbour scan runs only on gateway models you lab-test, and may not finish within the call.
-- The quality claims cover English only; other languages need their own evaluation.
+- The cards' evaluation covers English only; other languages need their own evaluation.

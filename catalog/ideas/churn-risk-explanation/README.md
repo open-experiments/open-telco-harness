@@ -31,7 +31,7 @@ card:
   audience: "Retention teams, the data protection officer, and risk owners"
   measures: ["Offers accepted by approvers", "Retention among reviewed customers"]
   risk: "It processes customer data, so your data protection officer reviews profiling questions."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: customer records stay in central systems."}
   regional: {runs: ["safety", "llm-small"], note: "The Safety check and routine explanations run here."}
@@ -60,7 +60,7 @@ Any gain is a target, measured against a shadow-stage baseline.
 1. A retention analyst opens a customer from the churn model's latest batch run. Before any customer-data read, the lawful-basis service checks the retention purpose, and anything but `granted` stops the flow.
 2. The runtime reads contact preferences first. A recorded objection or suppression stops the flow.
 3. The runtime calls the tools in a fixed order, so the LLM gets no tools. The churn model tool returns the stored score and its top attributions, and the facts tool returns typed facts.
-4. The small LLM explains the score from those facts and cites each one; it never computes or changes a score. The 31B explains instead on an "explain in depth" request or a small-LLM failure.
+4. The small LLM explains the score from those facts and cites each one; it never computes or changes a score. The large LLM explains instead on an "explain in depth" request or a small-LLM failure.
 5. Safety checks whether the cited facts are enough evidence. On an abstain, the explanation is withheld and the missing facts are listed.
 6. The analyst may add the explanation to the retention case or ask for an offer. The runtime builds the request from typed facts, and the [decision gate](../../../architecture/decision-gate.md) decides it by rule.
 
@@ -141,7 +141,7 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core for the 31B under Distributed Inference with llm-d | Serves Safety and the LLM, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core for the large LLM under Distributed Inference with llm-d | Serves Safety and the LLM, each pinned by revision |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional | Authorizes each tool call under the deny-unless-allowed rule |
 | Shared [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) server and job templates in Red Hat Ansible Automation Platform | Deploy | Core | Take `submit_action_request` with the lock, and run the gate of record: Safety check, rule outcome, approval node, and audit |
 | Customer records, your choice | Deploy | Core | Hold the customer party, cases, and offer history |
@@ -154,7 +154,7 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 
 ## What you need
 
-- [ ] Models: the two slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the two slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), and the action layer ([PB-07](../../../platform/action-layer/README.md))
 - [ ] Churn model: your own model computes every score and runs as a tool; the LLM explains its output and never computes a score
 - [ ] Integrations: read-only tools for the churn model and customer records through the MCP gateway, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
@@ -164,9 +164,10 @@ Each explanation makes two model calls, three on small-LLM fallback, and no Deci
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the small LLM and the Safety slot with their own pinned revisions and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -192,10 +193,10 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Gap | What you add | Source |
 |---|---|---|
 | Churn score | Your own churn model, served and called as a tool, so the model scores and the LLM explains; course 202 teaches this pattern on fraud | [Agent-school 202 Fraud Triage](https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/202-fraud-triage/README.md) |
-| Customer data | The customer party through TMF629 or your own API, complaint counts from your care case system, and usage from the churn model's features, because the card's training leaves out OSS/BSS workflow tooling | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training), [TMF629 Customer Management](https://github.com/tmforum-apis/TMF629_CustomerManagement) |
+| Customer data | The customer party through TMF629 or your own API, complaint counts from your care case system, and usage from the churn model's features, read through checked tools, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint), [TMF629 Customer Management](https://github.com/tmforum-apis/TMF629_CustomerManagement) |
 | Profiling review | A review by your data protection officer of any profiling question before the shadow stage; this entry draws no legal conclusion | [EDPB guidelines on automated decision-making and profiling](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/automated-decision-making-and-profiling_en) |
 | Attribution method | The method your churn model's owner uses for attributions, checked for stability on repeated scores | [SHAP paper](https://arxiv.org/abs/1705.07874) |
-| Language scope | Tests in every language your retention teams read explanations in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your retention teams read explanations in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -226,9 +227,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out operator engineering artifacts, such as customer and equipment configuration records, and OSS/BSS workflow tooling | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | For high-impact operational use, deploy the 31B with retrieval, source attribution, validation checks, and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | Verify generated telecom content before operational or customer-facing use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Safety model is trained to refuse when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 5 | Course 202 builds an agent that calls a trained fraud model as a tool: the model scores, the agent reasons, and a human approves | project documentation | [Agent-school 202 Fraud Triage](https://github.com/open-experiments/agent-school/blob/30458bda61cdc1ea939ce7d1fe6b8d425ed2bbad/202-fraud-triage/README.md) |
 | 6 | TMF629 is the TM Forum Open API for creating, updating, retrieving, and deleting customer records, with event notifications | project documentation | [TMF629 Customer Management](https://github.com/tmforum-apis/TMF629_CustomerManagement) |
@@ -242,7 +243,7 @@ Apply these steps in order, in the shadow stage first.
 
 1. Have your data protection officer approve the purpose, the lawful basis, and the field list that may reach a model.
 2. Serve the churn model with its attributions, and build the two tool servers on the MCP gateway.
-3. Deploy Safety, the small LLM, and the 31B, each pinned by revision.
+3. Deploy Safety, the small LLM, and the large LLM, each pinned by revision, and run a fixed-input output check.
 4. Load the capability register and approver roles, have each owner set the Governance parameters, and run the [PB-02](../../../platform/evaluation-acceptance/README.md) acceptance on past retention cases.
 
 | Check | PB-02 gate or parameter |
@@ -261,7 +262,7 @@ Apply these steps in order, in the shadow stage first.
 - It draws no legal conclusion on profiling; your data protection officer and legal team do.
 - Whether pseudonymous typed facts may reach the shared regional pools is an open point for your data protection officer; the alternative is to serve Safety and the small LLM at the core.
 - It reads the stored batch score, so an explanation is only as current as the last scoring run.
-- The quality claims cover English only, so explanations in another language need their own evaluation.
+- The cards' evaluation covers English only, so explanations in another language need their own evaluation.
 
 ## Contribute
 

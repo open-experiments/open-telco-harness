@@ -35,7 +35,7 @@ card:
   audience: "Care agents, care operations, the data protection officer, and the risk owner"
   measures: ["Average handling time", "First-contact resolution"]
   risk: "It reads subscriber data, so your consent service checks consent before any tool call."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", decision: "2.5"}
 placement:
   far-edge: {runs: [], note: "Not used: the copilot serves care agents, not network sites."}
   regional: {runs: ["embedding", "reranker", "safety", "decision", "llm-small"], note: "Knowledge search, evidence checks, the gate label, and the small LLM run here."}
@@ -88,7 +88,7 @@ flowchart TD
 2. The operator's consent service checks the legal basis and consent before any tool call. The purpose travels as a `dpv:` scope, and the runtime gets back only a typed outcome.
 3. The Authorization Server issues a per-subscriber three-legged token that only the consent and device-status component holds. That token never enters model context or crosses MCP; the gateway's token exchange scopes only the copilot's own token.
 4. The runtime makes the same three reads for every no-service case, so the LLM gets no tools. The gateway denies a call unless a role allows it, as [PB-05](../../../platform/integration/README.md#per-tool-authorization) sets out.
-5. A rule table checks for a roaming bar, a spend cap, and a known outage, then maps the fields to care articles that Embedding and the Reranker rank. The small LLM drafts a cited suggestion, or the 31B on "explain in depth" or a small-LLM failure.
+5. A rule table checks for a roaming bar, a spend cap, and a known outage, then maps the fields to care articles that Embedding and the Reranker rank. The small LLM drafts a cited suggestion, or the large LLM on "explain in depth" or a small-LLM failure.
 6. The Safety slot checks that the cited evidence suffices. If not, it abstains, and the care agent sees the status values and what was missing.
 7. The care agent reads the suggestion, decides, and talks to the customer.
 8. A case note or a TMF621 ticket starts with the care agent's click, and the runtime builds the request from stored fields with `submit_action_request`. The [decision gate](../../../architecture/decision-gate.md) runs a case note as a notification job (NOTIFY) from the assist stage up, and holds a ticket for the approver (REVIEW) from the recommend stage up.
@@ -120,12 +120,12 @@ Traces hold metadata only; span content capture runs only as an opt-in that the 
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `embedding` | OTel-Embedding-600M, 4B, or 8B, pinned by revision | Turns care articles and queries into vectors | Regional |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Puts the best passages first | Regional |
+| `embedding` | OTel-2.5-Embedding-740M, pinned by revision | Turns care articles and queries into vectors | Regional |
+| `reranker` | OTel-2.5-Reranker-1B, pinned by revision | Puts the best passages first | Regional |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Abstains when the cited evidence is not enough | Regional |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Gives the gate label on ticket requests | Regional |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, or OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups, pinned by revision | Gives the gate label on ticket requests | Regional |
 | `llm`, small | A 1B to 14B OTel LLM, pinned by revision | Drafts suggestions from the gathered evidence | Regional |
-| `llm`, large | OTel-2.0-LLM-31B-IT, pinned by revision | Drafts for long context, a small-LLM failure, or an "explain in depth" request | Core |
+| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | Drafts for long context, a small-LLM failure, or an "explain in depth" request | Core |
 
 ### Worked example: no mobile data while roaming
 
@@ -155,19 +155,19 @@ The runtime then sends `req-8841-1` as a `notify` case note, which runs by rule 
 
 ### Model call
 
-Each suggestion makes four model calls, five when the small LLM fails and the 31B takes over, and no Decision call. A case note adds one Safety call per request, and a ticket one Safety and one Decision call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with replicas reserved for the gate job.
+Each suggestion makes four model calls, five when the small LLM fails and the large LLM takes over, and no Decision call. A case note adds one Safety call per request, and a ticket one Safety and one Decision call. All run in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with replicas reserved for the gate job.
 
-1. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`.
+1. **Embed the query.** `embedding`: `POST /v1/embeddings` with the query prefix; articles carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["No mobile data while roaming; device reachable for SMS only"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: No mobile data while roaming; device reachable for SMS only"]}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "object": "embedding", "embedding": [0.0172, -0.0291, 0.0388]}]}
     ```
 
-2. **Rerank within the rule-mapped set.** `reranker`: `POST /rerank`, with `query`, `documents`, and `top_n`.
+2. **Rerank within the rule-mapped set.** `reranker`: `POST /rerank`.
 
     ```json
     {"model": "otel-reranker", "query": "No mobile data while roaming; device reachable for SMS only", "documents": ["Care article ca-212: No data while roaming. Check that data roaming is on in the device settings …", "Care article ca-118: APN settings after a SIM swap …", "Care article ca-305: Roaming partner outage notices …"], "top_n": 2}
@@ -202,23 +202,22 @@ Each suggestion makes four model calls, five when the small LLM fails and the 31
 
     On `unavailable` reads, "I do not have enough information based on the provided context to answer your question." would withhold it.
 
-5. **Label a ticket.** `decision`: `POST /v1/chat/completions`, with `temperature: 0`, `max_tokens: 1`, `logprobs`, and `top_logprobs`, on a ticket for `case-8857`, where the device is unreachable with no outage. It runs only on the `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
+5. **Label a ticket.** `decision`: `POST /v1/systemone`, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field, on a ticket for `case-8857`, where the device is unreachable with no outage. It runs only on the `write_low` class, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence\":{\"contact_reason\":\"no_service\",\"reachable\":false,\"connected_network_type\":\"UNKNOWN\",\"roaming\":false,\"status_age_minutes\":2},\"proposed_step\":{\"capability\":\"care.open_network_ticket\",\"risk_class\":\"write_low\",\"summary\":\"Open a network trouble ticket for case case-8857: device unreachable, network type unknown\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence": {"contact_reason": "no_service", "reachable": false, "connected_network_type": "UNKNOWN", "roaming": false, "status_age_minutes": 2},
+       "proposed_step": {"capability": "care.open_network_ticket", "risk_class": "write_low", "summary": "Open a network trouble ticket for case case-8857: device unreachable, network type unknown"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any ticket", "NOTIFY": "Note the case; open no ticket", "REVIEW": "A person approves the ticket first", "ACT": "Open the ticket within policy", "STOP": "Block the ticket"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "C"},
-      "logprobs": {"content": [{"token": "C", "logprob": -0.2357,
-        "top_logprobs": [{"token": "C", "logprob": -0.2357}, {"token": "D", "logprob": -1.9661}, {"token": "B", "logprob": -2.9957}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "REVIEW",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.05, "REVIEW": 0.79, "ACT": 0.14, "STOP": 0.01}, "confidence": 0.7375}},
+     "usage": {"input_tokens": 296, "output_tokens": 1}, "latency_ms": 81.5}
     ```
 
-    REVIEW 0.79 under a REVIEW ceiling gives REVIEW at the [decision gate](../../../architecture/decision-gate.md).
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. REVIEW under a REVIEW ceiling gives REVIEW.
 
 ### Output and destination
 
@@ -254,8 +253,9 @@ Each suggestion makes four model calls, five when the small LLM fails and the 31
 | CAMARA Authorization Server and Consent Master, your exposure platform | Deploy | Where you host it | Checks the legal basis and consent per purpose, and issues three-legged tokens |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional | Authorizes each tool call under deny-unless-allowed rules, and exchanges the copilot's token for one scoped to each tool server |
 | Zero Trust Workload Identity Manager for Red Hat OpenShift | Deploy | Regional | Gives the copilot its own workload identity for tool roles |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Safety, Decision, and the small LLM, each pinned by revision |
-| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the 31B, pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Safety, Decision 2.0 on the 48 GB setups, and the small LLM, each pinned by revision |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
+| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the large LLM, pinned by revision |
 | NeMo Guardrails in Red Hat OpenShift AI | Deploy | Regional | Screens questions and suggestions for identifiers with check-only pattern rails |
 | Knowledge service and vector store, your choice | Deploy | Regional | Searches care articles with the register's allowed groups |
 | Shared [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) server | Deploy | Core | Takes `submit_action_request`, with the per-subscriber lock and dedup |
@@ -269,29 +269,34 @@ Each suggestion makes four model calls, five when the small LLM fails and the 31
 
 ## What you need
 
-- [ ] Models: the five slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the five slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Integrations: the Device Roaming Status, Device Reachability Status, and Connected Network Type APIs behind the MCP Gateway, the TMF621 API for network tickets, and your care case system
 - [ ] Number Verification, optional: run in the customer's app, which passes only the result to the case
 - [ ] Tokens: three-legged tokens held only by the consent and device-status component
 - [ ] Data: a care knowledge base with usage rights recorded in the [PB-05 corpus register](../../../platform/integration/README.md#knowledge-sources-and-usage-rights)
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, Decision, and the small LLM in the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 - [ ] Commitments: no credits, refunds, or service-level statements in a suggestion without a deterministic policy lookup
 - [ ] Stage register: every action class starts at the shadow stage
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot and the small LLM each with its own pinned revision, and the Safety slot with no tool-calling flags. Serve Safety and the Reranker without `--trust-remote-code`.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot and the small LLM each with its own pinned revision, and the Safety slot with no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -333,6 +338,7 @@ Each action request passes the [decision gate](../../../architecture/decision-ga
 | Embedding and Reranker recall-at-k floor | The lowest share of questions with a correct passage in the top results | Platform team, with SME review | Label relevant passages for operator questions; the reranker must beat retriever-only on the same set |
 | Ceiling for read requests | The highest outcome for requests that only read | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): review the gate set for read requests and the human review load |
 | Ceiling for notify requests | The highest outcome for notifications and ticket notes | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): review notify cases for duplicates and noise |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Ceiling for low-risk writes | The highest outcome for network tickets | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): raise it only after a canary window with no false ACT label |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): check approval times and overrides per class in the trace |
 | Override rate ceiling | The share of human overrides that sends a use case back one stage | Business owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): count overrides per use case and action class in the trace |
@@ -366,9 +372,12 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 10 | By default a valid user can call every tool behind the gateway | Red Hat guidance | [Locking down MCP at the gateway](https://developers.redhat.com/articles/2026/10/23/locking-down-mcp-at-the-gateway) |
 | 11 | The Safety model is trained to refuse when retrieved context is insufficient; measure correct abstention in the full pipeline before deployment | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 12 | Capturing prompts, completions, and retrieval content needs an explicit opt-in | project documentation | [GenAI spans](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md) |
-| 13 | The Decision model returns label probabilities for confidence thresholds, served on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 13 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence for thresholds and routing, and needs about 52 GB on one GPU | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 14 | A TMF621 trouble ticket carries a related party, description, severity, ticket type, and status | project documentation | [TMF621 Trouble Ticket API](https://github.com/tmforum-apis/TMF621_TroubleTicket/blob/master/TMF621-Trouble_Ticket-v5.0.1.oas.yaml) |
 | 15 | A workflow approval node can expire after a time you set, and the request is then automatically denied | Red Hat guidance | [Using automation execution](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html-single/using_automation_execution/index) |
+| 16 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 17 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| 18 | The Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 
 ## Deploy and verify
 
@@ -377,7 +386,7 @@ Apply these settings in order. No action class rises past its stage until the ga
 1. Record the legal basis per scope with the data protection officer, and register each purpose as a `dpv:` scope.
 2. Build the consent and device-status component and the care-case read tool, and configure the MCP gateway.
 3. Build the evidence writer, load the capability register, and index the care articles.
-4. Deploy the slots with the flags from What you need.
+4. Deploy the slots with the flags from What you need, and run a fixed-input output check and the Decision golden vectors.
 5. Have each owner set the ceilings, the approver role, and the Safety parameters.
 6. Run the [PB-02](../../../platform/evaluation-acceptance/README.md) acceptance in the shadow stage on replayed cases with fictitious subscribers.
 

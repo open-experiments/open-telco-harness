@@ -32,7 +32,7 @@ card:
   audience: "Security operations analysts, core engineers, and risk owners"
   measures: ["Time to label a flagged sequence", "Labels confirmed by an analyst"]
   risk: "A wrong label could hide an attack, so analysts check each one."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", classification: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: classification runs at regional and core sites."}
   regional: {runs: ["classification", "safety", "llm-small"], note: "Label, explanation, and Safety check; Classification moves to the core beside a central SEPP."}
@@ -61,7 +61,7 @@ Any gain is a target, measured against a shadow-stage baseline.
 1. Your signalling detector flags a suspect sequence, and a webhook starts the pipeline with the flag id, rule id, and origin scope only. The rulebook groups flags by rule and origin scope, so a burst becomes one labelled group.
 2. The pipeline service reads only the flagged record through one read tool. It keeps typed fields, replaces subscriber identities with handles, and drops message bodies; the full signalling stream never reaches it.
 3. The retrained Classification head labels the record with your attack taxonomy. A label below its per-class floor shows as `other`.
-4. The small LLM explains the label from the same typed fields, with no tools. The 31B explains instead when the small LLM fails or times out.
+4. The small LLM explains the label from the same typed fields, with no tools. The large LLM explains instead when the small LLM fails or times out.
 5. Safety checks that the record is enough evidence for the explanation. On an abstain, the analyst sees the label, a withheld-explanation notice, and the fields the record lacks.
 6. The analyst reads the label, the explanation, and the typed fields side by side. Nothing is blocked or changed.
 
@@ -82,7 +82,7 @@ Flag `sig-7724` shows one roaming-partner AMF reading access and mobility data f
 
 ### Model call
 
-Each flag makes three model calls: one Classification call, one LLM call, and one Safety call, each on the same typed field set. Classification, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the 31B fallback in the core pool.
+Each flag makes three model calls: one Classification call, one LLM call, and one Safety call, each on the same typed field set. Classification, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM fallback in the core pool.
 
 1. **Label the record.** `classification`: `POST /classify`, on the typed record rendered as one line.
 
@@ -130,7 +130,7 @@ Each flag makes three model calls: one Classification call, one LLM call, and on
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Safety, and the small LLM; core for the 31B | Serves the slots in the shared pools, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Safety, and the small LLM; core for the large LLM | Serves the slots in the shared pools, each pinned by revision |
 | Event-Driven Ansible rulebook in Red Hat Ansible Automation Platform, with an authenticated `webhook` source and `once_within` throttle | Deploy | Your Ansible Automation Platform | Starts one pipeline run per flag group |
 | MCP gateway in Red Hat Connectivity Link, with the tool rule on the pipeline's listener | Deploy | Regional or core cluster | Limits the pipeline identity to its one tool |
 | Signalling detector and flagged-record store, your choice, fed by STM copies or SEPP and SCP logs | Deploy | Regional or core, beside the SEPP and SCP | Detects and flags; this design names no product |
@@ -142,20 +142,21 @@ Each flag makes three model calls: one Classification call, one LLM call, and on
 
 ## What you need
 
-- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), with the small LLM and the 31B fallback, each pinned by revision with its licence chain recorded
+- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), with the small LLM and the large LLM fallback, each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), and identity and sandbox ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Detectors: your own detectors flag every sequence, each checked on its own; the models don't detect attacks
 - [ ] Attack data: labelled attack traffic from your network or your test lab, as typed records with handles, with fictitious subscribers only in shared test sets
 - [ ] Classification head: retrained on your attack taxonomy, as [PB-03](../../../platform/adaptation/README.md) sets out
 - [ ] Data access: a workload identity that reads the flagged records only, as PB-08 sets out, through the MCP gateway under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Classification, Safety, and the small LLM, and the core pool runs the 31B fallback. Classification runs in the same tier as the flagged-record store
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Classification, Safety, and the small LLM, and the core pool runs the large LLM fallback. Classification runs in the same tier as the flagged-record store
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). The LLM block keeps its tool-calling flags as PB-04 sets them, though this flow sends no tools. Pin Safety and the small LLM separately.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). The large LLM block keeps its tool-calling flags as PB-04 sets them, though this flow sends no tools. Pin Safety and the small LLM separately.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 ```
@@ -184,13 +185,13 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Gap | What you add | Source |
 |---|---|---|
 | Labelled data | A labelled attack set from your detector history or lab attack emulation, with a temporal holdout, because no public labelled 5G signalling-attack set with usage rights was found | [MITRE FiGHT](https://github.com/mitre/FiGHT) |
-| Security data | A security evaluation of the small LLM and the 31B before the shadow stage, because the card says the 31B was not trained or evaluated for defensive security operations | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
-| Signalling data | Typed signalling records with handles from your network for training and tests, because the card's training leaves out 5G core signalling | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Security data | A security evaluation of the small LLM and the large LLM before the shadow stage, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Signalling data | Typed signalling records with handles from your network for training and tests, because the card publishes no signalling evaluation | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Flagged-record format | What your detector emits (STM copies, SEPP or SCP logs, or a vendor format), whether it keeps message bodies, and where each partner's usual rate per service comes from | [3GPP TS 33.501](https://www.3gpp.org/DynaReport/33501.htm) |
 | Interface scope | The core interfaces you watch, such as the Nudm services, mapped to your attack taxonomy; 4G and 2G/3G signalling stay out of scope until you add guidance for them | [3GPP TS 29.503](https://www.3gpp.org/DynaReport/29503.htm) |
 | Classification head | A head retrained on your attack taxonomy, because the shipped head covers eight synthetic drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | Handle scheme | How handles are minted and kept so an analyst can resolve them under their own role, reviewed by your data protection officer | [3GPP TS 33.501](https://www.3gpp.org/DynaReport/33501.htm) |
-| Language scope | Tests in every language your analysts read explanations in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your analysts read explanations in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -217,9 +218,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B was not trained or evaluated for defensive network-security operations such as traffic and anomaly analysis, and security use needs dedicated evaluation and human oversight | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
-| 2 | The 31B training leaves out 5G core control-plane and inter-NF signalling data | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM card publishes no security or signalling evaluation, and asks you to verify generated content before operational or safety use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset, with a maximum sequence length of 5000 tokens | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 5 | The Safety model was trained at a maximum sequence length of 1500 tokens and refuses when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | TS 29.503 specifies the Unified Data Management services of the 5G System, including subscriber data management | project documentation | [3GPP TS 29.503](https://www.3gpp.org/DynaReport/29503.htm) |
@@ -233,7 +234,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 Apply these steps in order, in the shadow stage first. Every outcome stays LOOK.
 
 1. Build the labelled attack set through the same typed extraction and masking, and retrain the Classification head on it.
-2. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and deploy them in the shared pools.
+2. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), deploy them in the shared pools, and run a fixed-input output check on the large LLM.
 3. Build `get_flagged_record`, the rule table, and the pipeline service, and connect the rulebook to your detector's webhook.
 4. Have each owner set the Governance parameters, and run the PB-02 offline acceptance on both LLM routes before the shadow stage.
 
@@ -252,9 +253,9 @@ Apply these steps in order, in the shadow stage first. Every outcome stays LOOK.
 - The entry never blocks or changes signalling; it informs only, and every outcome is LOOK.
 - It labels what your detectors flag, so an attack no detector sees never reaches it.
 - No public labelled 5G signalling-attack set exists, and most MITRE FiGHT techniques are theoretical or proof of concept, so you build and label your own set.
-- The card says the 31B was not trained or evaluated for security operations, and no security evaluation of the small LLM exists either.
+- No security evaluation of the large LLM or the small LLM is published.
 - How Safety abstains on typed record lines, which differ from its training passages, is unmeasured.
-- The quality claims cover English only, so explanations in another language need their own evaluation.
+- The cards' evaluation covers English only, so explanations in another language need their own evaluation.
 
 ## Contribute
 

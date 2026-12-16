@@ -1475,7 +1475,8 @@ def test_shared_slots_table(path):
         assert m, row[0]
         slots.add(m.group(1))
         # A slot declared at 2.5 names its 2.5 checkpoint; any other slot names none.
-        on_25 = str(generations.get(SLOT_ROLE.get(m.group(1), m.group(1)), "")) == "2.5"
+        role = "llm-small" if m.group(1) == "llm" and "small" in row[0] else SLOT_ROLE.get(m.group(1), m.group(1))
+        on_25 = str(generations.get(role, "")) == "2.5"
         assert bool(re.search(r"OTel-2\.5-", row[col])) == on_25, row
     assert slots == set((front_matter(path) or {}).get("otel_slots", [])), slots
 
