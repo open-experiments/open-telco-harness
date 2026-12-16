@@ -22,7 +22,8 @@ from tools.tests.conftest import use_case_pages as all_use_case_pages
 OVERVIEW = REPO_ROOT / "catalog/index.md"
 STUB = REPO_ROOT / "site-src/catalog/index.md"
 TRIAGE = REPO_ROOT / "catalog/network-operations/alarm-triage-adaptation/README.md"
-CARD_31B = "https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality"
+# The large LLM card that states its evaluation covers English text only.
+CARD_LLM = "https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B"
 DEPTH_LABELS = {"recipe": "Full recipe", "entry": "Catalog entry"}
 
 
@@ -204,7 +205,7 @@ def test_triage_language_scope():
     lim = section_text(TRIAGE, "Limitations")
     bullets = [ln for ln in lim.splitlines() if ln.startswith("- ")]
     assert len(bullets) <= 6, bullets
-    assert any("English" in b and "French" in b and CARD_31B in b for b in bullets), bullets
+    assert any("English" in b and "French" in b and CARD_LLM in b for b in bullets), bullets
 
 
 # Every item of the application list the catalog was built from, and every

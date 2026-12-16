@@ -1784,10 +1784,21 @@ def test_adaptation_ladder_gate_stage():
         assert not re.search(r"\bACT\b", r[out]), r
 
 
-def test_adaptation_ladder_decision_quantized():
+def test_adaptation_ladder_decision_adaptation_path():
     assert any(
-        "Decision" in s and "quantized" in s and "model owner" in s for s in _sentences(body(TRIAGE))
+        "Decision 2.5" in s and "LoRA fine-tune" in s and "model owner" in s for s in _sentences(body(TRIAGE))
     )
+
+
+def test_adaptation_ladder_decision_25_needs_second_gpu():
+    """The FP8 large LLM and Decision 2.5 don't fit one regional GPU (the explorer fit test pins this)."""
+    units = _sentences(body(TRIAGE))
+    assert any("second GPU" in s and "stays on Decision 2.0" in s for s in units), units
+
+
+def test_adaptation_ladder_retrains_2_0_adapters():
+    units = _sentences(body(TRIAGE))
+    assert any("retrain" in s and "2.0 adapter" in s and "2.5 base" in s for s in units)
 
 
 def test_adaptation_ladder_example_distinct():
@@ -1939,9 +1950,6 @@ def test_camara_example_distinct():
 
 CORE_RCA = REPO_ROOT / "catalog/network-operations/core-network-rca/README.md"
 CORE_RCA_SLOTS = {"classification", "llm", "safety", "decision", "embedding", "reranker"}
-SIGNALLING_ANCHOR = (
-    "https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training"
-)
 
 
 def _core_rca_example() -> str:
@@ -1984,10 +1992,13 @@ def test_core_rca_mermaid_capabilities():
     assert LAYER_CODE.findall(fences[0]) == []
 
 
-def test_core_rca_signalling_prerequisite():
+def test_core_rca_task_evaluation_prerequisite():
+    """The 2.5 cards publish no task results, so the page asks for task evaluation first."""
     bullets = re.findall(r"^- .*$", section_text(CORE_RCA, "What you need"), re.M)
-    bullets += re.findall(r"^- .*$", section_text(CORE_RCA, "Limitations"), re.M)
-    assert any(SIGNALLING_ANCHOR in b for b in bullets), bullets
+    task = [b for b in bullets if "Task evaluation first" in b]
+    assert len(task) == 1, bullets
+    assert "GSM8K accuracy is 4.8 points below the base model." in task[0], task
+    assert "OTel-2.5-LLM-SFT-Checkpoint" in task[0], task
 
 
 def test_core_rca_example_ids():
