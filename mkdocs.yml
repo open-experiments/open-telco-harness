@@ -142,6 +142,7 @@ nav:
       - Decision gate: architecture/decision-gate.md
       - Adaptation ladder: architecture/adaptation-ladder.md
       - Placement: architecture/placement.md
+      - Moving to OTel 2.5: architecture/moving-to-otel-2-5.md
       - Crosswalk: architecture/crosswalk.md
   - Framework:
       - Readiness questions: framework/index.md

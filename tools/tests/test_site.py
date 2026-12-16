@@ -488,6 +488,7 @@ def test_nav_order():
         "architecture/decision-gate.md",
         "architecture/adaptation-ladder.md",
         "architecture/placement.md",
+        "architecture/moving-to-otel-2-5.md",
         "architecture/crosswalk.md",
     ]
     assert _nav_children("Framework") == [

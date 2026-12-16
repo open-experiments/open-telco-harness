@@ -49,7 +49,7 @@ FACTS_FILE = ROOT / "data/facts-check.yaml"
 FRAMEWORK = ROOT / "framework/index.md"
 QUESTIONS_HEADING = "### The ten questions"
 # Same order as the Architecture nav in mkdocs.yml.
-ARCHITECTURE_ORDER = ("index", "decision-gate", "adaptation-ladder", "placement", "crosswalk")
+ARCHITECTURE_ORDER = ("index", "decision-gate", "adaptation-ladder", "placement", "moving-to-otel-2-5", "crosswalk")
 # The five Basis values of schemas/sources-table.yaml, in schema order.
 BASIS = ("model card", "research", "Red Hat guidance", "industry use case", "project documentation")
 NAMES = (

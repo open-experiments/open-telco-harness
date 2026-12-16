@@ -76,6 +76,7 @@ These pages show how the six OTel model slots fit together and where each one ru
 | [Decision gate](../architecture/decision-gate.md) | How does an agent's proposed change become an executed, blocked, or human-approved action? |
 | [Adaptation ladder](../architecture/adaptation-ladder.md) | How far should an operator customise an OTel model, and when should they go further? |
 | [Placement tiers](../architecture/placement.md) | Which OTel slots run at the far edge, regional sites, and the core, and what latency can each tier support? |
+| [Moving to OTel 2.5](../architecture/moving-to-otel-2-5.md) | What changes when a slot moves to OTel 2.5, and what must an operator do? |
 | [Crosswalk to the agent blueprint table](../architecture/crosswalk.md) | How does this design line up with the 13-component agent blueprint table that agent-school uses? |
 
 <!-- generated:architecture end -->

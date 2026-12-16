@@ -67,6 +67,7 @@ EXPECTED_REFERENCE_PAGES = {
     "architecture/decision-gate.md",
     "architecture/adaptation-ladder.md",
     "architecture/placement.md",
+    "architecture/moving-to-otel-2-5.md",
     "architecture/crosswalk.md",
 }
 
