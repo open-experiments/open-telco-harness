@@ -299,8 +299,12 @@ def test_decision_split_cites_both_sources(rel):
         "card says it can't be split across GPUs",
         "`--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each)",
         "this project has tested neither",
+        "`--device-map` is only supported for v1 model checkpoints",
+        "name it a v2 checkpoint (strands-decider-v2-26B-A4B), so the four-GPU split likely does not apply",
     ):
         assert want in text, (rel, want)
+    if rel != "data/serving/slot-contracts.yaml":
+        assert "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it." in text, rel
 
 
 def test_decision_max_concurrency_warning():
