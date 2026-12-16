@@ -134,7 +134,7 @@ The grouper compares each vector with every group center by cosine similarity. B
 
 ## What you need
 
-- [ ] Models: OTel-Embedding-22M, with OTel-Embedding-335M as the fallback if grouping recall is too low, chosen in [PB-01](../../../platform/intake-model-selection/README.md) and pinned by revision with its licence chain recorded
+- [ ] Models: OTel-Embedding-22M, with OTel-Embedding-335M as the fallback if grouping recall is too low, chosen in [PB-01](../../../platform/intake-model-selection/README.md) and pinned by revision with its licence chain recorded. Embedding stays on 1.x because it runs on the far-edge CPU setup, and the 2.5 Embedding is GPU only until CPU serving is tested ([Moving to OTel 2.5](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and placement ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), compliance ([PB-10](../../../platform/compliance-operating-model/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Scope: platform logs only; audit and security logs keep their own path
 - [ ] Placement: the far edge runs Embedding on isolated cores the vDU does not use, exclusive to the grouper and the engine; reserved cores stay with platform pods ([Servers shared with a vDU](../../../architecture/placement.md#servers-shared-with-a-vdu))

@@ -109,7 +109,7 @@ Only changes on your "Non-restarting policy changes" list can earn ACT, within t
 |---|---|---|---|
 | `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Gives the gate label on CPU at the site, the idea under test; run it at the regional tier for the first build | Far edge |
 
-No 31B or other LLM runs at the site.
+No large LLM or other LLM runs at the site.
 
 ### Worked example: a firmware upgrade on a site that lost PTP lock
 
@@ -212,7 +212,7 @@ REVIEW is 0.60 and the label mass is 0.98. A mass below the floor is no release;
 ## What you need
 
 - [ ] Models: the Decision slot from [PB-01](../../../platform/intake-model-selection/README.md), pinned by revision with its licence chain
-- [ ] Placement: the shared regional Decision pool for the first build, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out; the far-edge option serves its own model
+- [ ] Placement: the shared regional Decision pool for the first build, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out; the far-edge option serves its own model. Decision stays on 2.0 because it runs on CPU at the cell site, which keeps its current model; a regional first build on the 96 GB setup can run Decision 2.5, and the 48 GB setups can't ([Moving to OTel 2.5](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Platform blueprints: see [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Write path: the workflow submits action requests to `aap-action-intake` with its own identity, a deviation from the agent tool in [PB-05](../../../platform/integration/README.md); the intake applies a deny-unless-allowed rule to that identity's capabilities, and only the release job template holds write credentials
 - [ ] Prerequisites: for the far-edge option, a cell-site single-node OpenShift server with isolated cores the vDU does not use, as [Servers shared with a vDU](../../../architecture/placement.md#servers-shared-with-a-vdu) sets out, and the CPU image of Red Hat AI Inference, `vllm-cpu-rhel9`

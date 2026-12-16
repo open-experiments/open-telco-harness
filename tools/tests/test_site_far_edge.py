@@ -301,7 +301,8 @@ def test_change_gate_no_llm_at_site():
     rows = [ln for ln in part.splitlines() if ln.startswith("| `")]
     assert len(rows) == 1, rows
     assert rows[0].startswith("| `decision` |") and rows[0].rstrip().endswith("| Far edge |"), rows[0]
-    assert re.search(r"(?i)no 31B or other LLM runs at the site", _flat(body(path)))
+    assert re.search(r"(?i)no large LLM or other LLM runs at the site", _flat(body(path)))
+    assert "31B" not in body(path)
 
 
 def test_change_gate_cpu_check():
