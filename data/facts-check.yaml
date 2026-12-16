@@ -2,16 +2,20 @@
 # --recheck-report <report>` after the source re-check; tools/tests/test_proposal.py
 # fails when sources_digest no longer matches the Sources tables, serving-data URLs,
 # extra_urls, and the URL lines of the architecture pages and the proposal.
-checked: "2026-12-15"
-sources_digest: "52c7e364df0114fb247867b41ba9262a7b0d0bdafbd9bc2abe041934566f0c08"
-url_count: 330
+checked: "2026-12-16"
+sources_digest: "6a3ea82b375ab46ca7e3fd2b56cfa487a0cdb6bf6bba286543cc9592b325f774"
+url_count: 349
 card_revisions:
   OTel-2.0-Decision-26B-A4B-4bit: "7ff608e3"
   OTel-2.0-LLM-31B-IT: "dd9a4c46"
+  OTel-2.5-Decison-26B-A4B: "fd49a220d1c69aa995dac1b749d944b9ec1005a7"
   OTel-2.5-Decison-Checkpoint: "fd49a220"
+  OTel-2.5-Embedding-740M: "072b21facb34404ba5b379b5283fcec4d6b26c66"
   OTel-2.5-Embedding-Checkpoint: "072b21fa"
+  OTel-2.5-LLM-30B: "e9618317331e8b3ec620cc0a1a3e4c5f43993e35"
   OTel-2.5-LLM-GRPO-Checkpoint: "e9618317"
-  OTel-2.5-LLM-SFT-Checkpoint: "d475a5b3"
+  OTel-2.5-LLM-SFT-Checkpoint: "d475a5b3a7aba3e725f451c3d60deaf504e4a60f"
+  OTel-2.5-Reranker-1B: "160a0f251c521b203d629e3f05f3f682cdc1c196"
   OTel-2.5-Reranker-Checkpoint: "160a0f25"
   OTel-Embedding-22M: "139741b8"
   OTel-Embedding-300M: "fdf9acb4"
