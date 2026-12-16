@@ -32,15 +32,15 @@ card:
   audience: "Security operations analysts, approvers, and risk owners"
   measures: ["Time to triage an alert", "Triage labels confirmed by an analyst"]
   risk: "A wrong label could hide an attack, so analysts review every proposal."
-slot_generations: {llm-large: "2.0", safety: "1.x", classification: "1.x"}
+slot_generations: {llm-large: "2.5", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: triage runs at regional and core sites."}
   regional: {runs: ["classification", "safety"], note: "The alert label and the Safety check run here."}
   core: {runs: ["llm-large"], note: "The large LLM runs the triage agent and writes each containment proposal."}
 idea:
-  why: "The model card says the 31B was not trained or evaluated for defensive security operations, and security teams already run SIEM and SOAR assistants."
+  why: "No security evaluation of the large LLM is published, and security teams already run SIEM and SOAR assistants."
   promote:
-    - "A security evaluation of the 31B on your own alerts"
+    - "A security evaluation of the large LLM on your own alerts"
     - "A Classification head measured on your labelled alerts"
     - "Read tools for your SIEM and SOAR platforms"
 ---
@@ -62,7 +62,7 @@ Any gain is a target, measured against a shadow-stage baseline.
 1. A detector raises an alert, and your SIEM sends a webhook with three typed fields only: the alert id, the detector rule id, and the asset id. An Event-Driven Ansible rulebook checks each field against an allow-list and starts one triage per rule and asset.
 2. The agent reads the alert, authentication counts, and network function and inventory state through read-only tools. Alert text never reaches a model, and addresses and subscriber identities come back as per-case handles.
 3. A lookup from detector rule id to your taxonomy labels most alerts. The retrained Classification head runs only on rules that map to more than one class, and a label below its floor becomes `other`.
-4. The 31B proposes a triage note and, where it fits, one containment step through `submit_action_request`. Every containment step is `write_high`, so the outcome is REVIEW by rule.
+4. The large LLM proposes a triage note and, where it fits, one containment step through `submit_action_request`. Every containment step is `write_high`, so the outcome is REVIEW by rule.
 5. The gate job checks the cited evidence with Safety. An abstain, a missing evidence record, or a hash mismatch ends the request as STOP with a notification to the case.
 6. An approver accepts or rejects each containment step in Ansible Automation Platform. Just before it runs, the containment job re-reads the alert and checks the target against your never-block list.
 
@@ -83,12 +83,12 @@ Alert `alt-5531` reports a brute-force rule on `nas-12` from one external source
 
 ### Model call
 
-Each alert makes one 31B call per tool round, one Classification call through `classify_alert`, and one Safety call per proposal, made by the gate job. No Decision call runs: every containment step is REVIEW by rule at the [decision gate](../../../architecture/decision-gate.md). Classification and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the 31B in the core pool, below closed-loop traffic.
+Each alert makes one large LLM call per tool round, one Classification call through `classify_alert`, and one Safety call per proposal, made by the gate job. No Decision call runs: every containment step is REVIEW by rule at the [decision gate](../../../architecture/decision-gate.md). Classification and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM in the core pool, below closed-loop traffic.
 
 1. **Read the alert.** `llm`: `POST /v1/chat/completions` with `tools`; the evidence writer stores the typed result as `call-1`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<security triage skill>"},
                   {"role": "user", "content": "Triage alert alt-5531 on case case-3307"}],
      "tools": [{"type": "function", "function": {"name": "get_alert", "description": "Typed alert record from the SIEM",
@@ -156,7 +156,7 @@ Each alert makes one 31B call per tool round, one Classification call through `c
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification and Safety; core for the 31B | Serves the three slots in the shared pools, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification and Safety; core for the large LLM | Serves the three slots in the shared pools, each pinned by revision |
 | Event-Driven Ansible rulebook with an authenticated `webhook` source and `once_within` throttle | Deploy | Red Hat Ansible Automation Platform | Starts one triage per alert group |
 | Job templates in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Run the gate of record, the notification job, and the containment jobs |
 | MCP gateway in Red Hat Connectivity Link, with the tool rule on the agent's listener | Deploy | Regional or core cluster | Denies each tool call unless a role allows it |
@@ -167,11 +167,11 @@ Each alert makes one 31B call per tool round, one Classification call through `c
 | Gate job, triage-note template, and capability register (`sec.block_source`, `sec.suspend_subscription`, `sec.isolate_nf`, all `write_high`) | Build | Your Ansible Automation Platform and policy repository | Applies the skip table, runs Safety, and renders the note |
 | Containment jobs per enforcement point, and the never-block list | Build | Your Ansible Automation Platform | The only writes, after approval and the re-check |
 | Rule-id lookup to your taxonomy, and the Classification head retrained with Training Hub `classifier_sft` on labelled alerts | Build | Triage service; training cluster | Labels alerts; the head runs only on ambiguous rules |
-| Security evaluation of the 31B, and a golden set of analyst-checked triage notes | Build | Evaluation repository | The evaluation the card asks for |
+| Security evaluation of the large LLM, and a golden set of analyst-checked triage notes | Build | Evaluation repository | The evaluation no card publishes |
 
 ## What you need
 
-- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), identity and sandbox ([PB-08](../../../platform/security-identity-sandbox/README.md)), and quality operations ([PB-09](../../../platform/quality-operations/README.md))
 - [ ] Detectors: your own detectors raise every alert, each checked on its own before this entry reads it; the models don't detect threats
 - [ ] Integrations: the shared MCP servers `core-sba-ro`, `tmf-inventory`, and `aap-action-intake`, plus the page tools, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
@@ -179,14 +179,15 @@ Each alert makes one 31B call per tool round, one Classification call through `c
 - [ ] Test data: labelled alerts from your network for training, and fictitious subscribers only in shared test sets
 - [ ] Agent identity: a workload identity bound to the read roles and the action request, as PB-08 sets out
 - [ ] Traces: tool calls, labels, gate outcomes, and approvals, as PB-09 sets out
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Classification and Safety, and the core pool runs the 31B
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Classification and Safety, and the core pool runs the large LLM
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 ```
@@ -214,16 +215,16 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Security data | Labelled alerts from your own security operations, and a security evaluation before the shadow stage, because the card says the model was not trained or evaluated for defensive security operations | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
-| Detectors | Detectors you check on their own, because the card asks for dedicated evaluation and human oversight in security use | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
+| Security data | Labelled alerts from your own security operations, and a security evaluation before the shadow stage, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Detectors | Detectors you check on their own, because the card says to verify generated telecom content before operational or safety use | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Alert schema | Which schema your SIEM emits, and whether its webhook can carry only the alert id, rule id, and asset id | [OCSF Detection Finding](https://schema.ocsf.io/1.3.0/classes/detection_finding) |
 | Authentication outcomes | Where your RADIUS outcomes (AAA logs, accounting database, or SIEM index) and 5G authentication outcomes land, and whether your identity mapping links RADIUS identities to SUPI or GPSI; until it does, each count stands alone | [RFC 2865](https://www.rfc-editor.org/rfc/rfc2865), [3GPP TS 33.501](https://www.3gpp.org/DynaReport/33501.htm) |
-| Data protection review | Approval from your security team and data protection officer for typed authentication counts per handle, the handle store, and evidence store retention | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
+| Data protection review | Approval from your security team and data protection officer for typed authentication counts per handle, the handle store, and evidence store retention | [3GPP TS 33.501](https://www.3gpp.org/DynaReport/33501.htm) |
 | Enforcement points | Which enforcement points the containment jobs act on, and whether your SOAR already runs these playbooks under the same gate | [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) |
-| Tool calling | A tool-call smoke test of the `gemma4` parser and a tool-calling evaluation on these tools, because the card's training holds no telecom tool-calling examples | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Tool calling | A tool-call smoke test of the `muse_glimmer` parser and a tool-calling evaluation on these tools, because the large LLM is trained on telecom tool calls but no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Classification head | A head retrained on your alert taxonomy, because the shipped head covers eight synthetic drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | False base stations | Any false base station reports come from your own RAN detection, which you set up and check | [3GPP TR 33.809](https://www.3gpp.org/DynaReport/33809.htm) |
-| Language scope | Tests in every language your analysts read triage notes in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your analysts read triage notes in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -256,9 +257,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B was not trained or evaluated for defensive network-security operations such as traffic and anomaly analysis or DDoS detection, and security use needs dedicated evaluation and human oversight | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#network-security-operations-not-validated) |
-| 2 | The 31B training leaves out RADIUS authentication events and 5G core control-plane signalling, and its mixture holds no telecom tool-calling examples | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The large LLM card publishes no security evaluation, and says: "Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use." | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 3 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 5 | The Safety model was trained at a maximum sequence length of 1500 tokens and refuses when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | TS 33.501 specifies the security architecture and procedures for the 5G System | project documentation | [3GPP TS 33.501](https://www.3gpp.org/DynaReport/33501.htm) |
@@ -275,7 +276,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 Apply these steps in order, in the shadow stage first. No request ever gets an outcome higher than REVIEW.
 
-1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and deploy them in the shared pools.
+1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), deploy them in the shared pools, and run a fixed-input output check on the large LLM.
 2. Build the page tools, the handle store, and the evidence writer, and register the three containment capabilities as `write_high`.
 3. Retrain the Classification head on your labelled alerts, then run the security evaluation and PB-02 offline acceptance on replayed past alerts.
 4. Have each owner load the parameters from Governance, then promote the triage note to the assist stage and containment to the recommend stage, only through the PB-06 stage register.
@@ -294,10 +295,10 @@ Apply these steps in order, in the shadow stage first. No request ever gets an o
 
 - The entry never acts on a threat on its own; an approver accepts every containment proposal.
 - It triages only what your detectors raise; an attack they miss never reaches it.
-- The card says the model was not trained or evaluated for security operations, and your SOC may already run an assistant; if the entry adds nothing measurable, keep that.
+- No security evaluation of the large LLM is published, and your SOC may already run an assistant; if the entry adds nothing measurable, keep that.
 - The shipped Classification head knows drive-test classes only, so it needs your alert taxonomy first.
 - How Safety abstains on typed alert lines, which differ from its training passages, is unmeasured.
-- The quality claims cover English only, so triage notes in another language need their own evaluation.
+- The cards' evaluation covers English only, so triage notes in another language need their own evaluation.
 
 ## Contribute
 
@@ -305,11 +306,11 @@ Apply these steps in order, in the shadow stage first. No request ever gets an o
 
 > **Exploration idea, not a recipe.** Try it, test it, and contribute back. [How to promote an idea](../index.md#promote-an-idea).
 
-**Why it's an idea.** The model card says the 31B was not trained or evaluated for defensive security operations, and security teams already run SIEM and SOAR assistants.
+**Why it's an idea.** No security evaluation of the large LLM is published, and security teams already run SIEM and SOAR assistants.
 
 **What would promote it:**
 
-- [ ] A security evaluation of the 31B on your own alerts
+- [ ] A security evaluation of the large LLM on your own alerts
 - [ ] A Classification head measured on your labelled alerts
 - [ ] Read tools for your SIEM and SOAR platforms
 

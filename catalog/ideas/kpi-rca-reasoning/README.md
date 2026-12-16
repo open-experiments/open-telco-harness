@@ -32,7 +32,7 @@ card:
   audience: "Network performance engineers, change approvers, and risk owners"
   measures: ["Time to a confirmed root cause", "Proposals accepted by approvers"]
   risk: "A wrong root cause means a wrong change, so an approver signs off each one."
-slot_generations: {llm-large: "2.0", safety: "1.x", classification: "1.x"}
+slot_generations: {llm-large: "2.5", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the counters behind each KPI are collected regionally."}
   regional: {runs: ["classification", "safety"], note: "Root-cause labels and the Safety check run here."}
@@ -61,14 +61,14 @@ This is a research item: the reasoning needs your own data and evaluation first.
 
 1. Your monitoring detects a KPI degradation, and its event starts a run, throttled per KPI object.
 2. Classification labels the likely root-cause class from typed KPI, counter, and change fields.
-3. The 31B reasons step by step. It reads the counters behind the KPI, the cell configuration, and recent configuration changes through read tools.
-4. The 31B sends a root-cause note and, where a parameter change may help, a recommendation, both as action requests.
+3. The large LLM reasons step by step. It reads the counters behind the KPI, the cell configuration, and recent configuration changes through read tools.
+4. The large LLM sends a root-cause note and, where a parameter change may help, a recommendation, both as action requests.
 5. The gate job checks the evidence with Safety and stops if SON may own the parameter or made the last change; a rule then decides the request.
 6. After approval, a change job applies it through your EMS or SMO, checks the KPIs afterwards, and rolls back on failure.
 
 ### Worked example: a neighbour offset change cuts DRB accessibility
 
-Run `kr-8840` starts when DRB accessibility on `nrcell-4410-1` drops below baseline; setup successes fall while attempts stay flat, and Classification labels `neighbour-config-change`. The change log shows an operator change of `cellIndividualOffset` toward `nrcell-4411-3` from 0 to -3, so the 31B posts a root-cause note, [NOTIFY by rule](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call), and recommends restoring 0 in `req-8840-2`. The restore is REVIEW by rule, and the `approver` role signs off.
+Run `kr-8840` starts when DRB accessibility on `nrcell-4410-1` drops below baseline; setup successes fall while attempts stay flat, and Classification labels `neighbour-config-change`. The change log shows an operator change of `cellIndividualOffset` toward `nrcell-4411-3` from 0 to -3, so the large LLM posts a root-cause note, [NOTIFY by rule](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call), and recommends restoring 0 in `req-8840-2`. The restore is REVIEW by rule, and the `approver` role signs off.
 
 ## Data path and build
 
@@ -94,7 +94,7 @@ The agent reads only your analysis tools' output and the change log, never the P
 
 ### Model call
 
-Each degradation makes one Classification call, one 31B call per tool round, and one Safety call per action request. There is no Decision call: rules decide every request at the [decision gate](../../../architecture/decision-gate.md).
+Each degradation makes one Classification call, one large LLM call per tool round, and one Safety call per action request. There is no Decision call: rules decide every request at the [decision gate](../../../architecture/decision-gate.md).
 
 1. **Label the root cause.** `classification`: `POST /classify`, with `model` and `input`, from `classify_cell_finding`, labelled in your taxonomy.
 
@@ -109,7 +109,7 @@ Each degradation makes one Classification call, one 31B call per tool round, and
 2. **Read recent changes.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`. The evidence writer returns evidence id `ev-8840-02` for the result.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<KPI reasoning skill text>"},
                   {"role": "user", "content": "Run kr-8840: DRB accessibility degradation on nrcell-4410-1"}],
      "tools": [{"type": "function", "function": {"name": "get_config_changes", "description": "Read the typed CM change log for a cell",
@@ -171,13 +171,13 @@ Each degradation makes one Classification call, one 31B call per tool round, and
 |---|---|---|---|
 | PM collection into your PM store via the SMO or your vendor EMS | Deploy | Regional or core | Lands counter files before any tool reads them; you already run it |
 | Your analysis tools and detectors, with KPI formulas per TS 28.554 | Deploy | Regional or core | Compute every number and raise the degradation event; you already run them |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification and Safety; core for the 31B | Serves the slots in the shared pools. You pin each revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification and Safety; core for the large LLM | Serves the slots in the shared pools. You pin each revision |
 | Training Hub in Red Hat OpenShift AI | Deploy | Core | Retrains the Classification head with `classifier_sft` |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes and audits each tool call |
 | Event-Driven Ansible rulebook | Deploy | Core | Starts one run per degradation |
 | Red Hat Ansible Automation Platform workflow job template | Deploy | Core | Runs the gate of record: the Safety evidence check, the skip table and SON hold rule, the approval node, the change job, and rollback. An Automation Orchestrator workflow can take over once you build and test its failure branch to end in STOP |
 | Shared MCP servers [`tmf-assurance`](../../../platform/integration/README.md#tmf-assurance) and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) | Deploy | Regional or core | Alarm reads; the intake is the only write path |
-| KPI reasoning agent service on OpenShift | Build | Core | Runs the 31B tool loop in its own namespace under a restricted service account, with a token per run that carries the run id |
+| KPI reasoning agent service on OpenShift | Build | Core | Runs the large LLM tool loop in its own namespace under a restricted service account, with a token per run that carries the run id |
 | Tools unique to this page: `get_counter_breakdown` and `get_config_changes`; it also uses the RAN and RF health check tools | Build | Regional or core | Typed reads of counter deltas and configuration changes |
 | Evidence writer on the gateway's response path | Build | Regional or core | Mints each evidence id, binds the run id from the session token, hashes the typed result (RFC 8785, SHA-256), and writes the evidence store |
 | Evidence store keyed by evidence id | Build | Core | Holds each tool result for the gate job, as the [action layer](../../../platform/action-layer/README.md#evidence-for-the-gate-side-safety-check) sets out. The agent never writes it |
@@ -187,7 +187,7 @@ Each degradation makes one Classification call, one 31B call per tool round, and
 
 ## What you need
 
-- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), and security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] KPI data: your KPI series, counters, and configuration for the degraded scope, computed by your own tested tools; the LLM never computes the numbers
 - [ ] Integrations: read-only KPI, configuration, and change-log tools under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
@@ -197,9 +197,10 @@ Each degradation makes one Classification call, one 31B call per tool round, and
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 ```
@@ -233,11 +234,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Expert rule book | Any rules your RAN optimisation team already uses to map counter patterns to causes, as the baseline the models must beat | [3GPP TS 28.554](https://www.3gpp.org/DynaReport/28554.htm) |
 | SON ownership read | Which parameters a SON function manages per cell, and the read that returns `owned`, `not_owned`, or `unknown` | [3GPP TS 28.313](https://www.3gpp.org/DynaReport/28313.htm) |
 | Evidence writer | A response-path writer for the MCP gateway, tested with a forced write failure; the gateway itself only authorizes | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
-| KPI data | Your KPI series and counters, because the card leaves KPIs and 5G performance metrics out of training | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| KPI data | Your KPI series and counters, computed by your own tools, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Root-cause classes | The Classification head retrained on your taxonomy, because the shipped head covers eight synthetic TeleLogs drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | Evaluation | A test set of your own past degradations with root causes your SMEs confirmed, because open reasoning models struggled on TeleLogs without domain adaptation | [TeleLogs paper](https://arxiv.org/abs/2507.21974) |
-| Parameter changes | Every recommendation sent to an approver, because the card reports no check of the 31B against methods of procedure | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| Language scope | Tests in every language your engineers read reasoning in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Parameter changes | Every recommendation sent to an approver, because the card says to verify generated telecom content before network-configuration use | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Language scope | Tests in every language your engineers read reasoning in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -268,9 +269,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out KPIs and 5G performance metrics | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The card reports no check of the 31B against methods of procedure, configuration changes included | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM card says: "Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use." | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 5 | TeleLogs is a dataset of annotated 5G troubleshooting problems, and open reasoning LLMs struggled on it without domain adaptation | research | [TeleLogs paper](https://arxiv.org/abs/2507.21974) |
 | 6 | TS 28.554 specifies 5G end-to-end key performance indicators, with formulas from TS 28.552 measurement names | project documentation | [3GPP TS 28.554](https://www.3gpp.org/DynaReport/28554.htm) |
@@ -296,7 +297,7 @@ Apply these steps in order. Every action class starts at the shadow stage.
 1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and its licence chain in the model registry.
 2. Connect the detector event to the rulebook, and write `get_counter_breakdown` and `get_config_changes`.
 3. Retrain the Classification head with `classifier_sft`, and gate it on both Classification floors.
-4. Deploy the regional slots, the agent service and the 31B at the core, and the gate workflow.
+4. Deploy the regional slots, the agent service and the large LLM at the core, and the gate workflow, and run a fixed-input output check.
 5. Load the parameter capabilities, each `write_high`, and the SON hold rule into the register.
 6. In the shadow stage, score the reasoning on your SME-confirmed past degradations against RAN and RF health checks.
 7. Promote to the assist stage, then the recommend stage, only through the PB-06 stage register.
@@ -316,7 +317,7 @@ Apply these steps in order. Every action class starts at the shadow stage.
 - It starts from a degradation your monitoring found; it doesn't detect degradations itself, and a coarse granularity hides short events.
 - Until a SON ownership read exists for a parameter, every recommendation on it ends in STOP.
 - The shipped Classification head knows synthetic drive-test classes only, so it needs your root-cause taxonomy first.
-- The quality claims cover English only, so reasoning in another language needs its own evaluation.
+- The cards' evaluation covers English only, so reasoning in another language needs its own evaluation.
 
 ## Contribute
 

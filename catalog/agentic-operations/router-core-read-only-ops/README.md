@@ -32,11 +32,11 @@ card:
   audience: "Router and 5G core operations engineers, platform teams, and data protection officers"
   measures: ["Time to answer a state question", "Answers confirmed by an engineer"]
   risk: "A wrong reading could mislead an engineer, so each answer cites the tool output."
-slot_generations: {llm-large: "2.0", safety: "1.x"}
+slot_generations: {llm-large: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the agent and its tools run at regional and core sites."}
   regional: {runs: ["safety"], note: "The Safety evidence check runs here, in the shared regional pool."}
-  core: {runs: ["llm-large"], note: "The 31B answers every question, because every question needs a tool."}
+  core: {runs: ["llm-large"], note: "The large LLM answers every question, because every question needs a tool."}
 ---
 
 <!-- Writing rules: framework/style-guide.md. Name each component by its role and the Red Hat product used. Write no product support status. -->
@@ -53,14 +53,14 @@ Measure time to answer a state question and the share of answers an engineer con
 ## How it works
 
 1. The chat front end swaps subscriber identifiers for handles. If it finds a number or name it cannot classify, it rejects the question.
-2. Every question needs a tool, so the 31B at the core answers it. It calls read-only tools through the MCP gateway for router state, NF load or slice load, and subscription fields by handle.
+2. Every question needs a tool, so the large LLM at the core answers it. It calls read-only tools through the MCP gateway for router state, NF load or slice load, and subscription fields by handle.
 3. Each tool caps its result, and the router tool strips secret leaves, such as BGP session keys.
-4. The 31B returns the values it quotes and an optional interpretation. The runtime shows each quoted value as the tool returned it.
+4. The large LLM returns the values it quotes and an optional interpretation. The runtime shows each quoted value as the tool returned it.
 5. Safety checks whether the tool results are enough evidence for the interpretation. On an abstain, the engineer sees the quoted values and the tools called, without the interpretation.
 
 ### Worked example: one router and one analytics question
 
-An engineer asks whether the BGP session from `pe-12` to 198.51.100.9 is up and whether SMF set `smf-set-east` is loaded. The 31B reads the neighbour state and the load of each SMF instance. The answer shows 812 prefixes received and both loads as returned, and Safety finds the evidence enough for the interpretation that the set is not heavily loaded.
+An engineer asks whether the BGP session from `pe-12` to 198.51.100.9 is up and whether SMF set `smf-set-east` is loaded. The large LLM reads the neighbour state and the load of each SMF instance. The answer shows 812 prefixes received and both loads as returned, and Safety finds the evidence enough for the interpretation that the set is not heavily loaded.
 
 ## Data path and build
 
@@ -86,12 +86,12 @@ The subscription tool never reads the UDR directly or authentication data, and t
 
 ### Model call
 
-Each question makes one 31B call per tool round plus the answer turn, and one Safety call only when the answer carries an interpretation. Tool calls stop at four per question.
+Each question makes one large LLM call per tool round plus the answer turn, and one Safety call only when the answer carries an interpretation. Tool calls stop at four per question.
 
 1. **Read state.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<read-only operations skill>"},
                   {"role": "user", "content": "Is the BGP session from pe-12 to 198.51.100.9 up, and is the SMF set in region east loaded?"}],
      "tools": [{"type": "function", "function": {"name": "device_get", "description": "Read one allow-listed OpenConfig state path",
@@ -114,10 +114,10 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
     {"role": "tool", "tool_call_id": "call-2", "content": "{\"analytics\": \"NF load information\", \"nf_set\": \"smf-set-east\", \"period\": \"last-15m\", \"instances\": [{\"nfType\": \"SMF\", \"nfInstanceId\": \"smf-e1\", \"nfLoadLevelAverage\": 68}, {\"nfType\": \"SMF\", \"nfInstanceId\": \"smf-e2\", \"nfLoadLevelAverage\": 74}], \"scale\": \"vendor percent\"}"}
     ```
 
-2. **Answer.** `llm`: the same messages and results, with `tool_choice` `"none"` and a `response_format` schema of quotes and an optional interpretation.
+2. **Answer.** `llm`: the same messages and results, with `tool_choice` `"none"` and a `response_format` schema of quotes and an optional interpretation. `message.reasoning` is never shown, parsed, or sent to Safety.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "none",
+    {"model": "otel-llm", "tool_choice": "none", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
      "messages": ["<the messages, tool calls, and tool results from step 1, unchanged>"],
      "tools": ["<the same two tools>"],
      "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object",
@@ -126,7 +126,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant",
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…",
       "content": "{\"quotes\": [{\"call_id\": \"call-1\", \"field\": \"session-state\"}, {\"call_id\": \"call-1\", \"field\": \"prefixes-received\"}, {\"call_id\": \"call-2\", \"field\": \"instances\"}], \"interpretation\": \"The BGP session is up, and the SMF set in region east is not heavily loaded: both instances are below 75 on the vendor's percent scale.\"}"}}]}
     ```
 
@@ -156,7 +156,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 ### Safety valves
 
 - A failed tool call makes the answer say so, with no claim drawn from it.
-- With no tool result or quotes, the engineer is told nothing was read. A malformed answer, a quote with no stored value, the four-call cap, or a 31B context-length error returns the capped results only.
+- With no tool result or quotes, the engineer is told nothing was read. A malformed answer, a `finish_reason` other than `stop`, a quote with no stored value, the four-call cap, or a context-length error returns the capped results only.
 - The [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) withholds the interpretation on an abstain, a non-200 response, a timeout, or an over-length prompt.
 - Nothing writes: the agent holds no write or notify tool, and routers deny `Set` to the tool's user where they support gNSI.
 
@@ -167,7 +167,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core cluster | Authorizes each tool call by role; a deny returns 403. You add an `AuthPolicy` per tool, and the subscription role follows the data protection officer's policy |
 | Shared MCP servers [`device-ro`](../../../platform/integration/README.md#device-ro) (`device_get`, `device_show`) and [`core-sba-ro`](../../../platform/integration/README.md#core-sba-ro) (`nwdaf_nf_load`, `subscription_get`) | Deploy | `device-ro` on the management network; `core-sba-ro` in the core, inside the security domain your NWDAF path needs | Return capped, typed, masked results under their shared contracts: state paths only, secret leaves denied, descriptions hashed, NF load never per UE, subscription fields by handle. You set the allow-lists and caps. No tool is unique to this page |
 | Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Safety in the shared `regional-safety` pool. Calls from the core go to one regional site you name, with a second site as failover; a timeout counts as an abstain. You pin the revision |
-| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the 31B in the shared `core-llm-large` pool. You pin the revision |
+| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core | Serves the large LLM in the shared `core-llm-large` pool. You pin the revision |
 | NeMo Guardrails in Red Hat OpenShift AI | Deploy | Your choice | Screens input and tool responses. You set the rails |
 | Chat front end with the identifier-to-handle step | Build | Regional or core cluster | Takes the question and keeps subscriber identifiers away from the models |
 | Handle store and subscription lookup audit log | Build | Core | Keeps the handle map, readable by the subscription tool only, and records who looked up which handle |
@@ -178,7 +178,7 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 
 ## What you need
 
-- [ ] Models: the two slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the two slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md#privacy-map-for-gdpr-and-eprivacy), whose privacy map covers subscriber handles
 - [ ] Read tools: gNMI Get and Subscribe on routers, NF load and slice load analytics, and subscription reads through the provisioning system or UDM, each listed in a read-only tool manifest
 - [ ] Tool access: the gateway applies the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization), and no manifest lists gNMI Set or a subscription write
@@ -187,12 +187,13 @@ Each question makes one 31B call per tool round plus the answer turn, and one Sa
 - [ ] Traces: every tool call, Safety outcome, and answer, as PB-09 sets out
 - [ ] Placement: the shared regional pool serves Safety. The shared core pool serves the large LLM, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags. The 31B tool-call flags wait on a smoke test.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags. The large LLM tool-call flags wait on a smoke test.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -218,13 +219,13 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Read tools | Read-only tool manifests with checked schemas for each router and core tool, because the card's tool-use training holds no telecom tool-calling examples and is not readiness to operate telecom tools autonomously | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| Core data | Tests on your own core analytics and subscription reads, because the card's training leaves out 5G core signalling data | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Read tools | Read-only tool manifests with checked schemas for each router and core tool, because the large LLM is trained on telecom tool calls but no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Core data | Tests on your own core analytics and subscription reads, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Core interfaces | Analytics and subscription clients on the paths your core security allows: an NF consumer the NWDAF vendor accepts, the NEF for slice load only, an existing store, or performance counters; subscription reads through your provisioning system or UDM | [3GPP TS 23.288](https://www.3gpp.org/DynaReport/23288.htm), [3GPP TS 29.504](https://www.3gpp.org/DynaReport/29504.htm), [3GPP TS 29.505](https://www.3gpp.org/DynaReport/29505.htm) |
 | Router telemetry | gNMI Get and Subscribe access on your routers, with the Set call left out of every manifest | [gNMI specification](https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md) |
 | Router secrets | A lab test that configures a BGP key and other secrets on each router model, reads every allow-listed path, and checks that the deny list strips them | [OpenConfig BGP common model](https://raw.githubusercontent.com/openconfig/public/master/release/models/bgp/openconfig-bgp-common.yang) |
 | Subscription fields | The list of subscription fields engineers may see through the agent, signed off by your data protection officer | [3GPP TS 29.505](https://www.3gpp.org/DynaReport/29505.htm) |
-| Language scope | Tests in every language your engineers ask in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your engineers ask in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -252,9 +253,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The tool-use training holds general examples only, with no telecom tool-calling or MCP examples, and agentic use needs an external tool runtime with checked tool schemas | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 2 | The 31B training leaves out 5G core control-plane and inter-NF signalling data | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, and no tool-calling evaluation is published | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM's evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | vLLM can constrain a chat completion to a JSON schema with `response_format` | project documentation | [vLLM structured outputs](https://docs.vllm.ai/en/latest/features/structured_outputs/) |
 | 5 | TS 23.288 sets out the 5G System architecture for network data analytics services | project documentation | [3GPP TS 23.288](https://www.3gpp.org/DynaReport/23288.htm) |
 | 6 | TS 29.504 specifies the Unified Data Repository services, and TS 29.505 their use for subscription data | project documentation | [3GPP TS 29.504](https://www.3gpp.org/DynaReport/29504.htm), [3GPP TS 29.505](https://www.3gpp.org/DynaReport/29505.htm) |
@@ -270,11 +271,11 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 Apply these steps in order; nothing goes live before the lab tests pass.
 
-1. Pin the 31B and Safety through intake ([PB-01](../../../platform/intake-model-selection/README.md)), recording each revision.
-2. Deploy the slots with the flags in What you need, and run tool-call and answer-schema smoke tests on the golden set.
+1. Pin the large LLM and Safety through intake ([PB-01](../../../platform/intake-model-selection/README.md)), recording each revision.
+2. Deploy the slots with the flags in What you need, and run tool-call and answer-schema smoke tests and a fixed-input output check on the golden set.
 3. Build the read tools on the paths your core security allows, with the state-path allow-list, the leaf deny list, and the signed-off subscription field list.
 4. Run the lab tests: a router read with a configured BGP key never shows the key, `Set` is denied, and a denied `show` command fails.
-5. Score the 31B and Safety on the golden set, and run in shadow beside engineers.
+5. Score the large LLM and Safety on the golden set, and run in shadow beside engineers.
 
 | Check | PB-02 gate or parameter |
 |---|---|
@@ -291,5 +292,5 @@ Apply these steps in order; nothing goes live before the lab tests pass.
 - A tool with stale data gives a stale answer.
 - Subscription reads carry subscriber data, so your data protection officer sets who may read what.
 - NF load needs a path your NWDAF vendor or performance store supports; the NEF path gives slice load only.
-- The card's tool-use training has no telecom examples, so test each tool first.
-- The quality claims cover English only, so other languages need their own evaluation.
+- No tool-calling evaluation of the large LLM is published, so test each tool first.
+- The cards' evaluation covers English only, so other languages need their own evaluation.
