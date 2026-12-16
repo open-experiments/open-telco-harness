@@ -93,7 +93,7 @@ Each repository and specification gets its own [corpus register](../../../platfo
 
 ### Model call
 
-Each question makes four model calls: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the large LLM in the core pool as fallback. No request sends tools, and no Decision call runs.
+Each question makes four model calls, five on fallback: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the large LLM in the core pool as fallback. No request sends tools, and no Decision call runs.
 
 1. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the index's model revision and the query prefix; chunks carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
@@ -127,7 +127,19 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "handle_ue_context_setup_request in src/f1ap/du/ue_context_setup.cpp, lines 88 to 131 [C1], implements the gNB-DU side of the UE Context Setup procedure [C2]."}}]}
     ```
 
-4. **Check the evidence.** `safety`: `POST /v1/completions`, with the card prompt holding the question and the cited chunks.
+4. **Answer on a timeout.** `llm`: `POST /v1/chat/completions` with step 3's messages in its place, when the small LLM fails or times out, or when the caller asks to explain in depth; here the small LLM timed out. `message.reasoning` is never shown, parsed, or sent to Safety.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
+     "messages": [{"role": "system", "content": "Answer from the chunks only. Cite each claim as [C1], [C2], or [C3]. If the chunks do not answer, say so."},
+                  {"role": "user", "content": "Where does the DU handle the F1AP UE Context Setup Request?\n\n[C1] du-stack@4f2c1e0 src/f1ap/du/ue_context_setup.cpp L88-L131 …\n[C2] TS 38.473 (F1AP), UE Context Setup procedure …\n[C3] du-stack@4f2c1e0 src/f1ap/du/ue_context_release.cpp L40-L77 …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The DU handles it in handle_ue_context_setup_request, src/f1ap/du/ue_context_setup.cpp, lines 88 to 131 [C1], which implements the gNB-DU side of the UE Context Setup procedure [C2]."}}]}
+    ```
+
+5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card prompt holding the question and the cited chunks.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -143,7 +155,7 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
 ### Safety valves
 
 - Every answer passes the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a non-200 response, a timeout, or an over-length prompt withholds the answer.
-- An answer with no citation, or one citing a chunk it wasn't given, is withheld with no Safety call.
+- An answer with no citation, one citing a chunk it wasn't given, or one with a `finish_reason` other than `stop` is withheld with no Safety call.
 - A stale or failed permission sync returns no passages for that repository.
 - Safety checks whether the evidence suffices, not whether the answer is right. Citations, engineer review, and the groundedness and citation floors catch a wrong pointer. Retrieved code is data: the LLM has no tools, so injected text can change only an answer.
 

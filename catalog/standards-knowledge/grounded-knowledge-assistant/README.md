@@ -172,7 +172,19 @@ Each question makes four model calls, five when the small LLM fails and the larg
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "T311 starts when the UE initiates RRC re-establishment [P1]. T301 starts when the UE sends RRCReestablishmentRequest [P2]."}}]}
     ```
 
-5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the question and the two cited passages, not the draft. The output starts with no abstain phrase, so the text is discarded and the answer is shown.
+5. **Draft on a timeout.** `llm`: `POST /v1/chat/completions` with step 4's messages in its place, when the small LLM fails or times out; here it timed out. `message.reasoning` is never shown, parsed, or sent to Safety.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
+     "messages": [{"role": "system", "content": "Answer only from the passages. Cite each claim as [P1], [P2], or [P3]."},
+                  {"role": "user", "content": "Question: Which timers govern RRC re-establishment in Release 19?\n\n[P1] TS 38.331 v19.4.0, clause 5.3.7, Initiation: … starts timer T311 …\n[P2] TS 38.331 v19.4.0, clause 5.3.7, RRCReestablishmentRequest: … starts timer T301 …\n[P3] TS 38.331 v19.4.0, clause 5.3.10: …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "The UE starts T311 when it initiates RRC re-establishment [P1], and starts T301 when it sends RRCReestablishmentRequest [P2]."}}]}
+    ```
+
+6. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the question and the two cited passages, not the draft. The output starts with no abstain phrase, so the text is discarded and the answer is shown.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -183,7 +195,7 @@ Each question makes four model calls, five when the small LLM fails and the larg
     {"choices": [{"index": 0, "text": " T311 and T301 …", "finish_reason": "length"}]}
     ```
 
-6. **Abstain on missing evidence.** `safety`: `POST /v1/completions`, for the question about vendor release vr-24.2, with the same passages. The draft is withheld.
+7. **Abstain on missing evidence.** `safety`: `POST /v1/completions`, for the question about vendor release vr-24.2, with the same passages. The draft is withheld.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -205,7 +217,7 @@ Each question makes four model calls, five when the small LLM fails and the larg
 ### Safety valves
 
 - Safety runs after the draft, on the passages it cites, as the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) sets out. An abstain phrase, an empty output or one cut off before any text, a non-200 response, a timeout, or an over-length prompt withholds the draft.
-- A draft with no citation, or one citing a passage outside the given set, is withheld with no Safety call.
+- A draft with no citation, one citing a passage outside the given set, or one with a `finish_reason` other than `stop` is withheld with no Safety call.
 - The knowledge service reads allowed groups from the register at query time. If the identifier screen, a rail, the group lookup, or the embedding revision check fails, no model call is made and the engineer sees which step failed.
 - Safety checks whether the evidence suffices, not whether the answer is right. Citations, the groundedness and citation floors, and output guardrails catch a wrong answer.
 

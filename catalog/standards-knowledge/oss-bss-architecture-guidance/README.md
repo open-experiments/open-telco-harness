@@ -150,7 +150,19 @@ Each question makes four model calls, five on fallback to the large LLM. Re-inde
     {"choices": [{"index": 0, "text": " The OSS creates an AckAlarm task …", "finish_reason": "length"}]}
     ```
 
-6. **Abstain on missing evidence.** `safety`: `POST /v1/completions`, for an eTOM question; eTOM has no register entry, so the draft is withheld.
+6. **Draft a lookup answer.** `llm`: `POST /v1/chat/completions` on the small LLM, for an eTOM question sent with `mode: "lookup"`. Its top three are TMF642 passages from one corpus, none regional-only, so the rule table picks the small LLM.
+
+    ```json
+    {"model": "otel-llm-small", "temperature": 0, "max_tokens": 256,
+     "messages": [{"role": "system", "content": "Answer only from the passages. Cite each claim as [P1], [P2], or [P3]."},
+                  {"role": "user", "content": "Question: Which eTOM process covers alarm acknowledgement?\n\n[P1] TMF642 v5.0.1, schema AckAlarm_FVO: Required: ackSystemId, ackUserId, alarmPattern …\n[P2] TMF642 v5.0.1, POST /ackAlarm (createAckAlarm) …\n[P3] TMF642 v5.0.1, POST /clearAlarm …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "TMF642 acknowledges alarms through an AckAlarm task [P1]. The passages name no eTOM process."}}]}
+    ```
+
+7. **Abstain on missing evidence.** `safety`: `POST /v1/completions`, for that question and the cited passage; eTOM has no register entry, so the draft is withheld.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,

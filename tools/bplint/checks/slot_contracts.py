@@ -31,8 +31,7 @@ DA006: a JSON example in Model call does not match its contract. A request
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
        its fields and readout are checked too. Every placed slot role must
-       show at least one matched request, except on the pages in
-       PLACED_ROLE_PENDING.
+       show at least one matched request.
 DA007: a use-case page with a placement map and a Data path section has no
        `slot_generations`, its keys differ from the placed roles, or it names
        a slot generation with no contract or with only a candidate contract.
@@ -1055,23 +1054,8 @@ def _resolve_request(body: dict, pairs, numbered: bool, gens: dict, recent: dict
 # A request with no contract: its responses are skipped, so one fault gives one finding.
 _UNMATCHED = object()
 
-# Pages exempt from the placed-role rule until each gains the request its
-# flow already describes; emptied by those page edits, then removed.
-PLACED_ROLE_PENDING = frozenset(
-    {
-        "grounded-knowledge-assistant",
-        "oran-ric-xapp-assistant",
-        "ran-core-code-assistant",
-        "spec-summarisation",
-        "oss-bss-architecture-guidance",
-    }
-)
-
-
 def _placed_role_problems(doc, gens: dict, shown: set) -> list[str]:
     """One problem per placed slot role with no matched request in Model call."""
-    if Path(doc.abs_path or doc.path).parent.name in PLACED_ROLE_PENDING:
-        return []
     out = []
     for role in sorted(gens):
         if role in shown:

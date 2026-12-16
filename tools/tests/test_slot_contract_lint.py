@@ -902,7 +902,7 @@ from tools.tests.conftest import read_page, use_case_pages  # noqa: E402
 
 CATALOG_PAGES = use_case_pages()
 EXPECTED_PAGES = 29
-EXPECTED_REQUESTS = 126  # 121 before the five shown large-LLM requests were added
+EXPECTED_REQUESTS = 131  # 121, plus the ten shown LLM requests added for the placed-role rule
 
 
 def _slug(path) -> str:
@@ -1400,15 +1400,15 @@ def test_option_probs_no_letters():
 
 # ---- placed roles show a request ----
 
-WR03 = {
-    "grounded-knowledge-assistant", "oran-ric-xapp-assistant", "ran-core-code-assistant",
-    "spec-summarisation", "oss-bss-architecture-guidance",
-}  # fmt: skip
+def test_placed_role_pending_is_gone():
+    # The placed-role rule now applies to every page; no exemption list remains.
+    assert not hasattr(sc, "PLACED_ROLE_PENDING")
 
 
-def test_placed_role_pending_is_wr03_only():
-    assert isinstance(sc.PLACED_ROLE_PENDING, frozenset)
-    assert sc.PLACED_ROLE_PENDING == WR03
+@PAGES
+def test_every_catalog_page_shows_each_placed_role(path):
+    findings = [f for f in sc.check(_real_doc(path), _repo_ctx()) if "Model call shows no" in f.message]
+    assert findings == [], findings
 
 
 def test_bite_placed_role_without_request(tmp_path):
@@ -1423,11 +1423,6 @@ def test_bite_placed_systemone_role_without_request(tmp_path):
     findings = run(tmp_path, uc_page(call, ["decision", "llm-large"], generations=gens))
     assert [f.code for f in findings] == ["DA006"], findings
     assert "places decision" in findings[0].message and "/v1/systemone" in findings[0].message
-
-
-def test_accepts_placed_role_on_pending_page(tmp_path, monkeypatch):
-    monkeypatch.setattr(sc, "PLACED_ROLE_PENDING", frozenset({tmp_path.name}))
-    assert run(tmp_path, uc_page(decision_steps(), ["decision", "llm-large"])) == []
 
 
 def test_placed_role_counts_request_with_problems(tmp_path):

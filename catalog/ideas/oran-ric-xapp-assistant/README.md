@@ -92,7 +92,7 @@ Each specification set, framework component, and xApp repository gets its own [c
 
 ### Model call
 
-Each question makes four model calls: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the large LLM in the core pool as fallback. No request sends tools, and no Decision call runs. The examples show the index before the specification entry is filled.
+Each question makes four model calls, five on fallback: one Embedding, one Reranker, one LLM, and one Safety call. They run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), with the large LLM in the core pool as fallback. No request sends tools, and no Decision call runs. The examples show the index before the specification entry is filled.
 
 1. **Embed the question.** `embedding`: `POST /v1/embeddings`, with the index's model revision and the query prefix; chunks carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
@@ -126,7 +126,19 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "build_subscription in src/subscribe.py, lines 22 to 64 [C1], calls the framework subscribe interface [C2]. The passages do not list the fields it fills."}}]}
     ```
 
-4. **Check the evidence.** `safety`: `POST /v1/completions`, with the card prompt holding the question and the cited passages. The passages name the call but not the fields, so Safety abstains and the answer is withheld.
+4. **Explain in depth.** `llm`: `POST /v1/chat/completions` with step 3's messages in its place, when the small LLM fails or times out, or when the caller asks to explain in depth; here the developer asked for depth, so step 3 is skipped. `message.reasoning` is never shown, parsed, or sent to Safety.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
+     "messages": [{"role": "system", "content": "Answer from the passages only. Cite each claim as [C1], [C2], or [C3]. If the passages do not answer, say so."},
+                  {"role": "user", "content": "How does our xApp subscribe to KPM reports, and which fields of the subscription does it fill?\n\n[C1] kpi-xapp@91ab3d2 src/subscribe.py L22-L64 …\n[C2] xapp-frame-py ricxappframe/xapp_subscribe.py …\n[C3] submgr user guide: subscription REST request …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "build_subscription in src/subscribe.py, lines 22 to 64, builds the KPM subscription request [C1] and hands it to the framework subscribe interface [C2], which sends it on. The passages do not list the subscription fields it fills."}}]}
+    ```
+
+5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card prompt holding the question and the cited passages. The passages name the call but not the fields, so Safety abstains and the answer is withheld.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -140,7 +152,7 @@ Each question makes four model calls: one Embedding, one Reranker, one LLM, and 
 ### Safety valves
 
 - Every answer passes the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a non-200 response, a timeout, or an over-length prompt withholds the answer and lists what was searched.
-- An answer with no citation, or one citing a passage it wasn't given, is withheld with no Safety call.
+- An answer with no citation, one citing a passage it wasn't given, or one with a `finish_reason` other than `stop` is withheld with no Safety call.
 - An answer that joins a specification passage with code for a different version says so.
 - Safety checks whether the evidence suffices, not whether the answer is right. Citations and developer review catch a wrong E2AP detail. Retrieved text is data: the LLM has no tools, so injected text can change only an answer.
 

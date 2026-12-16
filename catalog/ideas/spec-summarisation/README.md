@@ -90,7 +90,7 @@ Indexing is a batch job that reads only the object store; requests run one at a 
 
 ### Model call
 
-Each request makes two or three model calls for every changed clause: a Reranker call only when the clause spans more than two chunks, one LLM call, and one Safety call. A free-text question adds one Embedding call, and a version pair runs every approved CR as a batch job in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). No Decision call runs.
+Each request makes two or three model calls for every changed clause: a Reranker call only when the clause spans more than two chunks, one LLM call (two on fallback), and one Safety call. A free-text question adds one Embedding call, and a version pair runs every approved CR as a batch job in the lowest admission band of the [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). No Decision call runs.
 
 1. **Index the chunks.** `embedding`: `POST /v1/embeddings`, each chunk with the document prefix; a free-text question uses `task: search result | query: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
@@ -124,7 +124,19 @@ Each request makes two or three model calls for every changed clause: a Reranker
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "The CR changes the condition that starts T311 in clause 5.3.7 [P1], to align it with the radio link failure actions [P2]."}}]}
     ```
 
-4. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the fixed section question and the two cited chunks. The clause chunk was cut before the T311 sentence, so Safety abstains and the section is withheld.
+4. **Draft in depth.** `llm`: `POST /v1/chat/completions` with step 3's messages in its place, when the caller sends `mode: "explain"` or the small LLM fails or times out; here the caller sent `mode: "explain"`, so step 3 is skipped. `message.reasoning` is never shown, parsed, or sent to Safety.
+
+    ```json
+    {"model": "otel-llm", "temperature": 0.2, "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
+     "messages": [{"role": "system", "content": "Summarise the change in one or two sentences from the passages only. Cite each claim as [P1], [P2], or [P3]."},
+                  {"role": "user", "content": "What does CR-0042 to TS 38.331 change in clause 5.3.7?\n\n[P1] TS 38.331 CR-0042, clause 5.3.7: [del] … [/del] [ins] … [/ins] …\n[P2] TS 38.331 CR-0042, cover sheet: Reason for change …\n[P3] TS 38.331 CR-0042, clause 5.3.10: …"}]}
+    ```
+
+    ```json
+    {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "reasoning": "…", "content": "In clause 5.3.7 the CR replaces the condition under which the UE starts T311 [P1]. The cover sheet gives the reason: to align it with the actions on a radio link failure [P2]."}}]}
+    ```
+
+5. **Check the evidence.** `safety`: `POST /v1/completions`, with the card `prompt` holding the fixed section question and the two cited chunks. The clause chunk was cut before the T311 sentence, so Safety abstains and the section is withheld.
 
     ```json
     {"model": "otel-safety", "max_tokens": 64, "temperature": 0,
@@ -146,7 +158,7 @@ Each request makes two or three model calls for every changed clause: a Reranker
 ### Safety valves
 
 - Every section passes the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). An abstain phrase, empty output, a non-200 response, a timeout, or an over-length prompt withholds it and lists its clause, so no clause drops silently.
-- A section with no citation, or one citing a chunk it wasn't given, is withheld with no Safety call.
+- A section with no citation, one citing a chunk it wasn't given, or one with a `finish_reason` other than `stop` is withheld with no Safety call.
 - There is no roll-up paragraph, because a summary of model-written sections has no source passages to check.
 - Safety checks whether the evidence suffices, not whether the summary is right. Citations, reviewers, and the groundedness floor catch a wrong summary.
 
