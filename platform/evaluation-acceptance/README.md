@@ -66,7 +66,7 @@ flowchart TD
 One candidate moving up the ladder:
 
 1. A change lands, such as a new checkpoint, adapter, prompt, tool schema, or gate policy. The regression triggers table picks the stages that run.
-2. Intake and smoke: the pipeline starts the pinned revision with its declared serving flags and chat template, then runs the self-identification and malformed-output checks.
+2. Intake and smoke: the pipeline starts the pinned revision with its declared serving flags and chat template, then runs the self-identification check on 2.0 checkpoints, the fixed-input check on 2.5 checkpoints (the repository's golden vectors for Decision 2.5), and the malformed-output checks.
 3. Public sanity: the evaluation runner runs the GSMA Open-Telco suite and the tool-calling regression set, and compares the scores with the incumbent's.
 4. Operator offline acceptance: golden sets and trajectory suites in your taxonomy replay on stateful mocks. The per-slot gates and the zero-tolerance rules decide. This is the acceptance decision.
 5. Safety and red team: Garak through EvalHub and the guardrail tests run, including prompt injection through tool output.
@@ -78,7 +78,7 @@ One candidate moving up the ladder:
 
 | Stage | What it checks | Blocks promotion when |
 |---|---|---|
-| Intake and smoke | Pinned revision hash, self-identification, malformed output, chat template, and serving flags | Any check fails |
+| Intake and smoke | Pinned revision hash, self-identification or fixed-input output, malformed output, chat template, serving flags, and the [OTel 2.5 checks](#checks-for-the-otel-25-slots) | Any check fails |
 | Public sanity | GSMA Open-Telco suite for knowledge, tool-calling regression, and the Decision anchor set | A score drops by more than the non-inferiority margin |
 | Operator offline acceptance | Golden sets and trajectory suites in your taxonomy, replayed on stateful mocks | Any per-slot gate or zero-tolerance rule fails |
 | Safety and red team | Garak scans, prompt injection through tool output, and guardrail tests | Any hard gate fails |
@@ -99,7 +99,10 @@ One candidate moving up the ladder:
 | Decision false-ACT budget | The highest false-ACT rate accepted on state-changing proposals | Risk owner | Use the false-ACT method, with a gate set large enough for the rule of three |
 | Decision minimum ACT probability | The lowest ACT probability at which the orchestrator may act alone | Risk owner, with SME review | Fit on the SME-labelled gate set and check the calibration error |
 | Decision REVIEW band | The probability range that sends a request to a human | Risk owner, with SME review | Set from the calibration curve and the human review load |
+| Decision confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | Run the SME-labelled golden gate set through the pinned server and set the floor where the false-ACT budget holds, as the false-ACT method describes |
+| Decision label-mass floor | The lowest Decision 2.0 option-letter mass at which the gate trusts the readout | Platform team, with SME review | Measure label mass on the golden gate set and set the floor below normal readouts |
 | Decision calibration error ceiling | The largest difference between stated and observed label probabilities | Platform team, with SME review | Bin the gate set by stated probability and compare with observed outcomes |
+| Embedding parity floor | The lowest similarity between the serving engine's vector and the `sentence-transformers` vector for the same text | Platform team | Embed a sample of operator texts both ways with the same prefixes, and set the floor from the run-to-run noise |
 | Minimum share of no-write scenarios | The lowest share of trajectory scenarios whose correct answer changes nothing | SME | Sample real incidents and count those where people only looked, notified, or escalated |
 
 This page gives no default values. You set each parameter with SME review and version the set as the policy that `policy_version` names.
@@ -126,6 +129,18 @@ These checks come from SME review of how operations engineers triage. They score
 A false ACT is an ACT label on a state-changing proposal where the SME ground truth is LOOK, NOTIFY, REVIEW, or STOP. The false-ACT rate is the number of false ACT labels divided by the number of state-changing proposals whose ground truth is not ACT. Use this rate as the primary gate metric for the Decision slot, not accuracy.
 
 Size the gate set with the rule of three: if a run shows zero false ACT labels in n non-ACT cases, the true rate is below about 3/n at 95% confidence ([rule-of-three paper](https://pubmed.ncbi.nlm.nih.gov/6827763/)). To show a rate below your budget b, you need at least 3/b non-ACT cases with zero false ACT labels. Weight the gate set toward non-ACT cases, because only those cases can produce a false ACT. The [decision gate thresholds](../../architecture/decision-gate.md#thresholds) use this method.
+
+For Decision 2.5, calibrate the confidence floor the same way. Run the golden gate set through the pinned server, then count false ACT labels and STOP outcomes at each candidate floor. Pick the lowest floor at which the false-ACT budget holds and the STOP share stays workable for approvers. The server's confidence is (N × P − 1) / (N − 1), where N is the number of options and P the top probability, so for the five gate labels a confidence floor c is the same as a top probability of at least (4c + 1)/5 ([strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0)). This page gives no floor value.
+
+### Checks for the OTel 2.5 slots
+
+| Check | How to run it | Decides |
+|---|---|---|
+| Decision golden vectors | Run the Decision repository's golden vectors through the pinned strands-decider server before traffic arrives, and compare each answer with the stored one | Any mismatch blocks the slot: the runtime is serving the checkpoint wrongly, for example plain vLLM loading it as a text generator |
+| Embedding parity | Embed the same operator texts with the serving engine on `/v1/embeddings`, where the caller adds the query and document prefixes, and with `sentence-transformers` at the pinned revision, with `prompt_name` set to `query` or `document`. Check that the prompts the repository's config holds match the prefixes the caller adds | A similarity below the embedding parity floor blocks the slot |
+| Large LLM sampling | Run the operator golden set twice on the pinned 2.5 large LLM: at the card's temperature 0.2, and at the base model recipe's temperature 1.0, `top_p` 0.95, and `top_k` 64. Score both runs with the per-slot gates | Keep the card's setting unless the recipe's setting scores better on your gates, and record the choice with the threshold set |
+
+For evaluation evidence, the SFT checkpoint card says only: "GSM8K accuracy is 4.8 points below the base model." No other evaluation results are published. Every gate on this page runs on your own sets ([OTel-2.5-LLM-SFT-Checkpoint card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint)).
 
 ### Regression triggers
 
@@ -182,9 +197,9 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | Groundedness, citation correctness, and trajectory checks on your scenarios. Re-run after every adapter retrain |
+| `llm` | OTel-2.5-LLM-30B, OTel-2.0-LLM-31B-IT, or a smaller OTel LLM, pinned by revision | Groundedness, citation correctness, and trajectory checks on your scenarios. For the 2.5 large LLM, test the sampling setting. Re-run after every adapter retrain |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Abstain recall on insufficient-context items and false abstention on sufficient-context items |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | False-ACT rate and calibration error on your gate set. The card warns that its label probabilities may not be calibrated for your workload |
+| `decision` | OTel-2.5-Decison-26B-A4B on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | False-ACT rate and calibration error on your gate set, and the floor for its generation. Decision 2.5 must match its golden vectors at intake. The 2.0 card warns that its label probabilities may not be calibrated for your workload |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Per-class recall on your taxonomy. The card's TeleLogs result is a regression anchor only, not acceptance |
 | `embedding` | OTel-Embedding models from 22M to 8B, pinned by revision | Recall-at-k on operator questions. A swap forces a reindex and re-runs retrieval and abstention |
 | `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Must beat retriever-only. At intake, compare serving-engine scores against `sentence-transformers` scores, as [PB-04](../serving-routing-placement/README.md) describes |
@@ -204,10 +219,16 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 7 | Don't assume the Decision label probabilities are calibrated for your workload, and keep human review for consequential decisions | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 | 8 | Evaluate the Safety model on correct abstention for insufficient context and answer quality for sufficient context | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 9 | The Classification model reports its result on the TeleLogs benchmark | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
+| 10 | The OTel 2.5 Decision repository ships golden vectors, and its card serves the model with `strands-decider serve` | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 11 | strands-decider reports confidence as (N × P − 1) / (N − 1) for N options, clamped to 0 to 1 | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| 12 | The SFT checkpoint card's only result: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 13 | The OTel 2.5 large LLM card's example request uses temperature 0.2 | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 14 | The base model recipe sets temperature 1.0, `top_p` 0.95, and `top_k` 64, and says not to run the model greedy | project documentation | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
 
 - Gate: no version is promoted without a recorded pass on its Model Registry entry.
 - Gate: every regression trigger re-runs its stages before the canary.
 - Gate: an act-stage canary starts only after the false-ACT budget is met.
+- Gate: the Decision 2.5 answers match the repository's golden vectors, and engine embeddings meet the embedding parity floor, before either slot takes traffic.
 - Gate: any zero-tolerance event fails the run, whatever the scores.
 - Gate: the risk owner has signed the threshold set named by `policy_version` before the first acceptance run.
 

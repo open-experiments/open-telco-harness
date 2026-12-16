@@ -1301,6 +1301,34 @@ def test_acceptance_suites():
         assert want in text, want
 
 
+GSM8K_SENTENCE = "GSM8K accuracy is 4.8 points below the base model."
+
+
+def test_acceptance_25_checks():
+    text = _h3_text(reference_design_text(ACCEPTANCE), "Checks for the OTel 2.5 slots")
+    for want in ("golden vectors", "strands-decider", "sentence-transformers", "`prompt_name`",
+                 "/v1/embeddings", "temperature 0.2", "temperature 1.0", "`top_p` 0.95", "`top_k` 64",
+                 GSM8K_SENTENCE, "No other evaluation results are published."):
+        assert want in text, want
+
+
+def test_acceptance_confidence_floor_calibration():
+    table = table_with_header(ACCEPTANCE, "Reference design", PARAM_TABLE_HEADER)
+    names = [r[0] for r in table[1:]]
+    for want in ("Decision confidence floor", "Decision label-mass floor", "Embedding parity floor"):
+        assert want in names, names
+    row = next(r for r in table[1:] if r[0] == "Decision confidence floor")
+    assert "golden" in row[3].lower(), row
+    method = _h3_text(reference_design_text(ACCEPTANCE), "False-ACT method")
+    assert "(4c + 1)/5" in method and "confidence floor" in method
+    assert not FLOOR_NUMBER.search(body(ACCEPTANCE)), FLOOR_NUMBER.search(body(ACCEPTANCE)).group(0)
+
+
+def test_acceptance_intake_runs_golden_vectors():
+    steps = _ordered_steps(reference_design_text(ACCEPTANCE))
+    assert "golden vectors" in steps[1], steps[1]
+
+
 def test_acceptance_no_gap_wording():
     text = CODE_FENCE.sub("", body(ACCEPTANCE))
     assert not re.search(r"\bgaps?\b", text, re.I)
