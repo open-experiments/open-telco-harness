@@ -34,7 +34,7 @@ card:
   audience: "Operations engineers, OSS owners, change approvers, and risk owners"
   measures: ["Alarms per incident", "Groupings accepted by approvers"]
   risk: "A wrong grouping could hide a second fault, so an approver signs off each one."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", decision: "2.5", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: correlation reads the OSS at the regional site."}
   regional: {runs: ["classification", "embedding", "reranker", "safety", "decision"], note: "Cause labels, retrieval, the Safety check, and the gate label run here."}
@@ -92,12 +92,12 @@ The flow reads only your fault managers, never raw element alarms; in the RAN, O
 
 ### Model call
 
-Each run makes no model call in the topology step, then one 31B call per tool round, one Classification call per group, one Embedding and one Reranker call per query, one Safety call per action request, and a Decision call only for a grouping, at the [decision gate](../../../architecture/decision-gate.md).
+Each run makes no model call in the topology step, then one large LLM call per tool round, one Classification call per group, one Embedding and one Reranker call per query, one Safety call per action request, and a Decision call only for a grouping, at the [decision gate](../../../architecture/decision-gate.md).
 
-1. **Refresh the group.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`. The agent starts from stored group `ev-6610-01`.
+1. **Refresh the group.** `llm`: `POST /v1/chat/completions` with `tools`. The agent starts from stored group `ev-6610-01`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<correlation skill text>"},
                   {"role": "user", "content": "Run cor-6610: candidate group from ev-6610-01; refresh members if needed"}],
      "tools": [{"type": "function", "function": {"name": "correlate_by_topology", "description": "Read-only refresh of a stored candidate group",
@@ -124,17 +124,17 @@ Each run makes no model call in the topology step, then one 31B call per tool ro
     {"object": "list", "data": [{"index": 0, "label": "site-power-loss", "probs": [0.79, 0.09, 0.05, 0.03, 0.02, 0.01, 0.01], "num_classes": 7}]}
     ```
 
-3. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`.
+3. **Embed the query.** `embedding`: `POST /v1/embeddings`, with the query prefix; past incidents carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "input": ["cause=site-power-loss; parent=powerFeed; domains=ran,transport,core"], "encoding_format": "float"}
+    {"model": "otel-embedding", "input": ["task: search result | query: cause=site-power-loss; parent=powerFeed; domains=ran,transport,core"], "encoding_format": "float"}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.021, -0.013, "…"]}]}
     ```
 
-4. **Rerank past incidents.** `reranker`: `POST /rerank`, with `model`, `query`, `documents`, and `top_n`.
+4. **Rerank past incidents.** `reranker`: `POST /rerank`.
 
     ```json
     {"model": "otel-reranker", "query": "cause=site-power-loss; parent=powerFeed; domains=ran,transport,core", "documents": ["cause=site-power-loss; parent=powerFeed; domains=ran,transport; members=ran 6, transport 2; resolution=power-restored", "cause=nf-overload; parent=smfSet; domains=core; members=core 3; resolution=scale-out"], "top_n": 2}
@@ -161,24 +161,23 @@ Each run makes no model call in the topology step, then one 31B call per tool ro
 
     That is STOP plus a notification. With the full evidence, Safety does not abstain.
 
-6. **Get the gate label on the grouping.** `decision`: `POST /v1/chat/completions` from the gate job, with a State from verified records.
+6. **Get the gate label on the grouping.** `decision`: `POST /v1/systemone` from the gate job, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence\":{\"classification\":\"site-power-loss\",\"group\":{\"parent_resource\":\"pwr-0419-a\",\"parent_category\":\"powerFeed\",\"members_by_domain\":{\"core\":1,\"ran\":2,\"transport\":1},\"path_types\":[\"reliesOn\"],\"unmatched_members\":0},\"parent_alarm\":{\"alarmType\":\"environmentalAlarm\",\"probableCause\":\"powerProblem\",\"isRootCause\":true}},\"evidence_bundle\":{\"incident\":\"cor-6610\",\"tool_results\":[{\"call_id\":\"ev-6610-01\",\"sha256\":\"2c2566516441dec25438e253dca44b09023d318ec76fe4f9a3a23ce323e312b6\"},{\"call_id\":\"ev-6610-02\",\"sha256\":\"3f1758230ace1364fb40ebe183bbfb85ea3de33b10adbfe7d1660bfe87ba5d60\"},{\"call_id\":\"ev-6610-03\",\"sha256\":\"600b4b3210a0af94f38e01d637ece16b85252ce3f686d6952c03d8eeeab14079\"},{\"call_id\":\"ev-6610-04\",\"sha256\":\"5b19def15c0ae428cf35362e8227050fa6ace4ccabe254ccff75968905ee82f7\"}]},\"proposed_step\":{\"capability\":\"oss.group_alarms\",\"parameters\":{\"parent_alarm\":\"alm-9101\",\"member_count\":4},\"request_id\":\"req-6610-2\",\"risk_class\":\"write_low\",\"summary\":\"Group 4 alarms under alm-9101 on pwr-0419-a\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence": {"classification": "site-power-loss", "group": {"parent_resource": "pwr-0419-a", "parent_category": "powerFeed", "members_by_domain": {"core": 1, "ran": 2, "transport": 1}, "path_types": ["reliesOn"], "unmatched_members": 0}, "parent_alarm": {"alarmType": "environmentalAlarm", "probableCause": "powerProblem", "isRootCause": true}},
+       "evidence_bundle": {"incident": "cor-6610", "tool_results": [{"call_id": "ev-6610-01", "sha256": "2c2566516441dec25438e253dca44b09023d318ec76fe4f9a3a23ce323e312b6"}, {"call_id": "ev-6610-02", "sha256": "3f1758230ace1364fb40ebe183bbfb85ea3de33b10adbfe7d1660bfe87ba5d60"}, {"call_id": "ev-6610-03", "sha256": "600b4b3210a0af94f38e01d637ece16b85252ce3f686d6952c03d8eeeab14079"}, {"call_id": "ev-6610-04", "sha256": "5b19def15c0ae428cf35362e8227050fa6ace4ccabe254ccff75968905ee82f7"}]},
+       "proposed_step": {"capability": "oss.group_alarms", "parameters": {"parent_alarm": "alm-9101", "member_count": 4}, "request_id": "req-6610-2", "risk_class": "write_low", "summary": "Group 4 alarms under alm-9101 on pwr-0419-a"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any change", "NOTIFY": "Post the note; change nothing", "REVIEW": "A person approves the grouping first", "ACT": "Group the alarms within policy", "STOP": "Block the grouping"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "D"},
-      "logprobs": {"content": [{"token": "D", "logprob": -0.5108,
-        "top_logprobs": [{"token": "D", "logprob": -0.5108}, {"token": "C", "logprob": -1.0498},
-                         {"token": "B", "logprob": -4.6052}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.02, "REVIEW": 0.35, "ACT": 0.61, "STOP": 0.01}, "confidence": 0.5125}},
+     "usage": {"input_tokens": 486, "output_tokens": 1}, "latency_ms": 92.4}
     ```
 
-    ACT against the recommend-stage ceiling gives REVIEW.
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. ACT against the recommend-stage ceiling gives REVIEW.
 
 ### Output and destination
 
@@ -194,7 +193,7 @@ Each run makes no model call in the topology step, then one 31B call per tool ro
 - The gate job runs the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). A missing required record, a hash mismatch, or an abstain is STOP plus a notification; until the evidence writer exists, every request ends in STOP.
 - A grouping whose alarms carry different `sourceSystemId` values is STOP with no Decision call, so only the note goes out.
 - If `/groupAlarm` groups a different set than approved, the job runs `/unGroupAlarm` and stops.
-- Malformed Decision output or an unreachable label source is STOP.
+- Malformed Decision output, a confidence below the confidence floor, or an unreachable label source is STOP.
 
 ### Concurrency and approvals
 
@@ -210,7 +209,8 @@ Each run makes no model call in the topology step, then one 31B call per tool ro
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Embedding, Reranker, Safety, and Decision; core for the 31B | Serves the six slots in the shared pools. You pin each revision and set the flags in What you need |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Embedding, Reranker, Safety, and Decision 2.0 on the 48 GB setups; core for the large LLM | Serves the slots in the shared pools. You pin each revision and set the flags in What you need |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
 | Training Hub in Red Hat OpenShift AI | Deploy | Core | Retrains the Classification head with `classifier_sft` |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes and audits each tool call. You add an `AuthPolicy` per tool |
 | Event-Driven Ansible and a TMF642 `/hub` subscription on each fault manager | Deploy | Core | Starts one correlation run per throttled alarmed object |
@@ -227,28 +227,33 @@ Each run makes no model call in the topology step, then one 31B call per tool ro
 
 ## What you need
 
-- [ ] Models: the six slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
-- [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), and compliance ([PB-10](../../../platform/compliance-operating-model/README.md))
+- [ ] Models: the six slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
+- [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-03](../../../platform/adaptation/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Integrations: read-only alarm, inventory, and performance tools under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
 - [ ] Topology: a current map of which RAN, transport, and core resources depend on each other
 - [ ] Classification head: retrained on your cause taxonomy, as [PB-03](../../../platform/adaptation/README.md) sets out
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Classification, Embedding, Reranker, Safety, and Decision in the [shared pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -282,10 +287,10 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | PM store | The store behind `read_kpis`, because TMF628 delivers measurements as files | [TMF628 Performance specification](https://github.com/tmforum-apis/TMF628_Performance/blob/master/TMF628-Performance-v4.0.0.swagger.json) |
 | Evidence writer | A response-path writer for the MCP gateway, tested with a forced write failure; the gateway itself only authorizes | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
 | Largest group | The largest candidate group whose typed contexts fit the Safety card's training length, measured on replayed storms | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
-| OSS workflow data | Past incidents and tickets from your OSS tools, because the card leaves fault consoles, ticketing, and change systems out of training | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| OSS workflow data | Past incidents and tickets from your OSS tools, scored as a golden set, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Cause classes | The Classification head retrained on your cause taxonomy, because the shipped head covers eight synthetic drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
-| Gate labels | A gate set of past groupings labelled by your approvers, because the Decision label probabilities aren't calibrated for your workload | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
-| Language scope | Tests in every language your engineers write tickets in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Gate labels | A gate set of past groupings labelled by your approvers, because the Decision slot turns label probabilities into decisions through a confidence floor you calibrate | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| Language scope | Tests in every language your engineers write tickets in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -306,6 +311,7 @@ A confirmed false ACT drops the use case and its action class back one stage, as
 | Embedding and Reranker recall-at-k floor | The lowest share of questions with a correct passage in the top results | Platform team, with SME review | Label relevant runbook and incident passages for past incidents |
 | Safety abstain-recall floor | The lowest share of insufficient-context items where the Safety slot abstains | Risk owner, with SME review | Build items with the evidence removed and measure correct abstention |
 | Decision false-ACT budget | The highest false-ACT rate accepted on grouping proposals | Risk owner | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md#false-act-method): use the false-ACT method on a gate set of past groupings |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Ceiling for notify requests | The highest outcome for correlation notes | Risk owner, with SME review | Review correlation notes for duplicates and noise |
 | Ceiling for low-risk writes | The highest outcome for alarm groupings | Risk owner | Raise it only after a canary window with no false ACT label |
 
@@ -317,10 +323,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out OSS and incident tooling, such as fault consoles, ticketing, and change approval, and TM Forum familiarity is not experience running those systems | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 3 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
-| 4 | Use the Decision model's label probabilities for confidence thresholds and routing; serve it on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 4 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence for thresholds and routing, and needs about 52 GB on one GPU | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 5 | The TM Forum alarm API lists, acknowledges, clears, comments on, and groups alarms; the repository mirrors the official version under Apache 2.0 | project documentation | [TMF642 Alarm Management](https://github.com/tmforum-apis/TMF642_AlarmManagement) |
 | 6 | The TM Forum resource inventory API exposes physical and logical resources | project documentation | [TMF639 Resource Inventory](https://github.com/tmforum-apis/TMF639_ResourceInventory) |
 | 7 | The TM Forum performance API defines measurement collection jobs and performance indicator specifications | project documentation | [TMF628 Performance](https://github.com/tmforum-apis/TMF628_Performance) |
@@ -340,6 +346,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 21 | The MCP router sets the tool-name header, and an authorization policy allows or denies each tool, with a 403 on deny | project documentation | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
 | 22 | RFC 8785 defines one canonical byte form for a JSON value, so a hash of it is stable | project documentation | [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) |
 | 23 | Rules decide `notify` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
+| 24 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 25 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| 26 | The Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 
 ## Deploy and verify
 
@@ -349,7 +358,7 @@ Apply these steps in order. Every action class starts at the shadow stage.
 2. Subscribe the rulebook to each fault manager, and set the topology step's window, depth, and relationship types.
 3. Load the corpus, deploy Embedding and Reranker, and check `/rerank` scores against `sentence-transformers`.
 4. Retrain the Classification head with `classifier_sft`, and gate it on both floors.
-5. Deploy Safety and Decision regionally, the 31B at the core, and the gate workflow.
+5. Deploy Safety and Decision regionally, the large LLM at the core, and the gate workflow, then run a fixed-input output check and the Decision golden vectors.
 6. In the shadow stage, run PB-02 acceptance on replayed storms against the topology step alone.
 7. Promote to the assist stage, then the recommend stage, only through the PB-06 stage register.
 
@@ -370,5 +379,5 @@ Apply these steps in order. Every action class starts at the shadow stage.
 - Correlation is only as good as your topology and inventory, so a stale map gives wrong groupings.
 - A group that spans fault managers ends at the note, because one `/groupAlarm` call can't span them.
 - The shipped Classification head knows drive-test classes only, so it needs your cause taxonomy first.
-- Decision label probabilities stay uncalibrated until you calibrate them on your incidents.
-- The quality claims cover English only, so other languages need their own evaluation.
+- The Decision confidence floor stays uncalibrated until you calibrate it on your incidents.
+- The cards' evaluation covers English only, so test other languages yourself.

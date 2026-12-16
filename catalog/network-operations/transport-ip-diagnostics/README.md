@@ -33,7 +33,7 @@ card:
   audience: "Transport and IP engineers, change approvers, and risk owners"
   measures: ["Mean time to locate a fault", "Diagnoses confirmed by an engineer"]
   risk: "A wrong fix could cut a path, so an approver signs off each one."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", decision: "2.5"}
 placement:
   far-edge: {runs: [], note: "Not used: diagnostics run from the regional site."}
   regional: {runs: ["embedding", "reranker", "safety", "decision"], note: "Retrieval, the Safety check, and the gate label run here."}
@@ -56,7 +56,7 @@ Any gain is a target, measured against a shadow-stage baseline.
 ## How it works
 
 1. An engineer starts a diagnosis from an open incident and names a path. Alarm-started cases go to [closed-loop incident handling](../../agentic-operations/closed-loop-incident-handling/README.md).
-2. The 31B at the core reads telemetry, alarms, and device state through read-only tools.
+2. The large LLM at the core reads telemetry, alarms, and device state through read-only tools.
 3. It runs probes through a probe tool in its own execution sandbox. Probes change no configuration, so per-router budgets and router authorization bound them, not the gate.
 4. Embedding and Reranker retrieve the RFC or vendor passage.
 5. The agent sends the diagnosis note and any fix through `submit_action_request`.
@@ -93,12 +93,12 @@ A gNOI LSP ping shows reachability, not the hop; its timeout is `ambiguous` unti
 
 ### Model call
 
-Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker call per query, one Safety call per action request, and a Decision call only for a soft reset, at the [decision gate](../../../architecture/decision-gate.md).
+Each diagnosis makes one large LLM call per tool round, one Embedding and one Reranker call per query, one Safety call per action request, and a Decision call only for a soft reset, at the [decision gate](../../../architecture/decision-gate.md).
 
-1. **Probe the path.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`, after a TWAMP read (`call-1`).
+1. **Probe the path.** `llm`: `POST /v1/chat/completions` with `tools`, after a TWAMP read (`call-1`).
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<transport triage skill>"},
                   {"role": "user", "content": "inc-8861: VPN traffic between pe-12 and pe-40 lost since 09:40. Where does the path fail?"}],
      "tools": [{"type": "function", "function": {"name": "run_probe", "description": "Run one bounded probe from a router on the incident path",
@@ -124,17 +124,17 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
     {"role": "tool", "tool_call_id": "call-4", "content": "{\"fec\": \"192.0.2.40/32\", \"bindings\": [{\"device\": \"p-21\", \"out_label_to\": \"p-33\", \"out_label\": 24017}, {\"device\": \"p-33\", \"local_label\": null, \"ldp_session_to_next_hop\": \"OPERATIONAL\"}]}"}
     ```
 
-2. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_docs`.
+2. **Embed the query.** `embedding`: `POST /v1/embeddings` from `search_docs`, with the query prefix; passages carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "input": ["LSP traceroute no label entry at transit LSR, FEC binding missing"], "encoding_format": "float"}
+    {"model": "otel-embedding", "input": ["task: search result | query: LSP traceroute no label entry at transit LSR, FEC binding missing"], "encoding_format": "float"}
     ```
 
     ```json
     {"object": "list", "data": [{"index": 0, "embedding": [0.0094, -0.0271, "…"]}]}
     ```
 
-3. **Rerank the passages.** `reranker`: `POST /rerank`, with `model`, `query`, `documents`, and `top_n`, stored as `call-5`.
+3. **Rerank the passages.** `reranker`: `POST /rerank`, stored as `call-5`.
 
     ```json
     {"model": "otel-reranker", "query": "LSP traceroute no label entry at transit LSR, FEC binding missing", "documents": ["RFC 8029 section 3.1: return code 11, no label entry at stack-depth", "Vendor guide: LDP label binding checks"], "top_n": 2}
@@ -163,24 +163,23 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
 
     No abstain phrase, so the note is NOTIFY by rule; the reset is REVIEW by rule.
 
-6. **Get the gate label on a soft reset.** `decision`: `POST /v1/chat/completions` from the gate job, with a State from its own reads. In `inc-8870`, a fixed inbound policy on `pe-12` still accepts no prefixes from 192.0.2.33.
+6. **Get the gate label on a soft reset.** `decision`: `POST /v1/systemone` from the gate job, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label), no `model` field, and a State from its own reads. In `inc-8870`, a fixed inbound policy on `pe-12` still accepts no prefixes from 192.0.2.33.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence\":{\"bgp\":{\"device\":\"pe-12\",\"neighbor\":\"192.0.2.33\",\"session_state\":\"ESTABLISHED\",\"received\":0,\"received_pre_policy\":\"not-reported\",\"policy_changed_at\":\"10:02\",\"route_refresh\":true},\"transport\":{\"lsp_ping\":\"SUCCESS\",\"fec\":\"192.0.2.33/32\"}},\"evidence_bundle\":{\"incident\":\"inc-8870\",\"tool_results\":[{\"call_id\":\"call-11\",\"sha256\":\"4ec5d1de2f2a17e1a8ebcfd4a4d414cc91e58e510ddde598964db777db165c68\"},{\"call_id\":\"call-12\",\"sha256\":\"28d4c7255c91a2da59296edb6ee27ee33925086594055d572e339b95442ec08d\"}]},\"proposed_step\":{\"capability\":\"router.bgp_soft_reset\",\"parameters\":{\"device\":\"pe-12\",\"neighbor\":\"192.0.2.33\",\"direction\":\"inbound\"},\"request_id\":\"req-8870-1\",\"risk_class\":\"write_low\",\"summary\":\"Soft reset inbound BGP session to 192.0.2.33 on pe-12\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence": {"bgp": {"device": "pe-12", "neighbor": "192.0.2.33", "session_state": "ESTABLISHED", "received": 0, "received_pre_policy": "not-reported", "policy_changed_at": "10:02", "route_refresh": true}, "transport": {"lsp_ping": "SUCCESS", "fec": "192.0.2.33/32"}},
+       "evidence_bundle": {"incident": "inc-8870", "tool_results": [{"call_id": "call-11", "sha256": "4ec5d1de2f2a17e1a8ebcfd4a4d414cc91e58e510ddde598964db777db165c68"}, {"call_id": "call-12", "sha256": "28d4c7255c91a2da59296edb6ee27ee33925086594055d572e339b95442ec08d"}]},
+       "proposed_step": {"capability": "router.bgp_soft_reset", "parameters": {"device": "pe-12", "neighbor": "192.0.2.33", "direction": "inbound"}, "request_id": "req-8870-1", "risk_class": "write_low", "summary": "Soft reset inbound BGP session to 192.0.2.33 on pe-12"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any change", "NOTIFY": "Note the incident; change nothing", "REVIEW": "A person approves the reset first", "ACT": "Run the soft reset within policy", "STOP": "Block the reset"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "D"},
-      "logprobs": {"content": [{"token": "D", "logprob": -0.37,
-        "top_logprobs": [{"token": "D", "logprob": -0.37}, {"token": "C", "logprob": -1.43},
-                         {"token": "B", "logprob": -3.51}, {"token": "A", "logprob": -4.2}, {"token": "E", "logprob": -4.83}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.03, "REVIEW": 0.24, "ACT": 0.7, "STOP": 0.02}, "confidence": 0.625}},
+     "usage": {"input_tokens": 402, "output_tokens": 1}, "latency_ms": 88.7}
     ```
 
-    ACT against the recommend-stage ceiling gives REVIEW; a STOP label would give STOP.
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. ACT against the recommend-stage ceiling gives REVIEW.
 
 ### Output and destination
 
@@ -196,7 +195,7 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
 - The gate job runs the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) on stored records. A missing record, a hash mismatch, or an abstain is STOP plus a notification.
 - Hold rule: the gate job reads the neighbour itself. Without `ROUTE_REFRESH`, or with prefixes received since the policy change, the soft reset is STOP.
 - `run_probe` refuses routers still on the default allow-all policy, and runs nothing over budget.
-- Malformed Decision output or low label mass is STOP.
+- Malformed Decision output, a confidence below the confidence floor, or an unreachable label source is STOP.
 
 ### Concurrency and approvals
 
@@ -212,7 +211,8 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core | Serves the five slots in the shared `regional-embedding`, `regional-reranker`, `regional-safety`, `regional-decision`, and `core-llm-large` pools. You pin each revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional; core | Serves the slots in the shared `regional-embedding`, `regional-reranker`, `regional-safety`, `regional-decision` (Decision 2.0 on the 48 GB setups), and `core-llm-large` pools. You pin each revision |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes each tool call by role and screens tool responses |
 | Execution sandbox, with OpenShell policy inside a sandboxed-containers micro-VM | Deploy | Regional | Isolates `run_probe`. Egress goes only to router management addresses from inventory, through a boundary proxy that holds the probe certificate |
 | Shared MCP servers [`device-ro`](../../../platform/integration/README.md#device-ro), [`tmf-assurance`](../../../platform/integration/README.md#tmf-assurance), [`tmf-inventory`](../../../platform/integration/README.md#tmf-inventory), and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) | Deploy | Regional; the intake at the core | Typed, masked reads; the intake is the only write path and holds the lock |
@@ -228,25 +228,30 @@ Each diagnosis makes one 31B call per tool round, one Embedding and one Reranker
 
 ## What you need
 
-- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), sandboxing ([PB-08](../../../platform/security-identity-sandbox/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), and compliance ([PB-10](../../../platform/compliance-operating-model/README.md))
 - [ ] Tools: `run_probe` and `query_telemetry` are read tools under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
 - [ ] Approval: every fix goes through the action layer
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Reranker: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, and Decision in the [shared pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -282,16 +287,16 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| IETF RFCs | The RFCs your network runs, such as BFD, LSP ping, TWAMP, and YANG-Push, in retrieval, because the card's training has no IETF RFC corpus | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Vendor documents | Your vendor command-line and NOS guides in retrieval, because the card's training leaves them out | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Diagnostic tools | Read-only probe tools with checked schemas, because the card's tool-use training holds no telecom tool-calling examples | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
+| IETF RFCs | The RFCs your network runs, such as BFD, LSP ping, TWAMP, and YANG-Push, in retrieval, with recall measured on your own questions, because the Embedding card publishes no retrieval results | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| Vendor documents | Your vendor command-line and NOS guides in retrieval, scored with the RFCs, because the Embedding card publishes no retrieval results | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| Diagnostic tools | Read-only probe tools with checked schemas, because the large LLM is trained on telecom tool calls but no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Probe path | Whether your routers expose gNOI `Ping`, `Traceroute`, and `MPLSPing` or only vendor commands, and a lab test that the probe user cannot call `ClearLSP` or `Reboot` | [gNOI MPLS service](https://raw.githubusercontent.com/openconfig/gnoi/main/mpls/mpls.proto), [gNOI System service](https://raw.githubusercontent.com/openconfig/gnoi/main/system/system.proto) |
 | Hop localisation | Which router models return a responder and return code per hop on a vendor LSP traceroute | [RFC 8029](https://www.rfc-editor.org/rfc/rfc8029) |
 | Probe budget | The rate at which each router model polices LSP ping and ICMP, so the budget stays below it | [RFC 8029](https://www.rfc-editor.org/rfc/rfc8029) |
 | Route refresh coverage | A fleet read of which BGP sessions negotiate route refresh | [RFC 2918](https://www.rfc-editor.org/rfc/rfc2918) |
-| Procedure evaluation | A set of past faults your engineers diagnosed, scored before the shadow stage, because the card reports no check against troubleshooting procedures | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| Gate labels | A gate set of past fixes labelled by your approvers, because the Decision label probabilities aren't calibrated for your workload | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
-| Language scope | Tests in every language your engineers read diagnoses in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Procedure evaluation | A set of past faults your engineers diagnosed, scored before the shadow stage, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Gate labels | A gate set of past fixes labelled by your approvers, because the Decision slot turns label probabilities into decisions through a confidence floor you calibrate | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| Language scope | Tests in every language your engineers read diagnoses in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -312,6 +317,7 @@ A confirmed false ACT drops the use case and its action class back one stage, as
 | LLM groundedness floor | The lowest share of diagnoses whose claims the probe output and cited passages support | Risk owner, with SME review | Score a golden set of past faults with SME-checked diagnoses and a calibrated judge |
 | Safety abstain-recall floor | The lowest share of insufficient-context items where the Safety slot abstains | Risk owner, with SME review | Remove the probe output from items and measure correct abstention |
 | Decision false-ACT budget | The highest false-ACT rate accepted on fix proposals | Risk owner | [Evaluation and acceptance](../../../platform/evaluation-acceptance/README.md#false-act-method): use the false-ACT method on a gate set of past fixes |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Ceiling for notify requests | The highest outcome for diagnosis notes | Risk owner, with SME review | Review diagnosis notes for duplicates and noise |
 | Ceiling for low-risk writes | The highest outcome for an inbound BGP soft reset | Risk owner | Raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for fixes that cut sessions or traffic, such as an interface restart | Risk owner | Keep it at REVIEW until the risk owner signs off on canary evidence |
@@ -324,11 +330,11 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training has no dedicated IETF RFC corpus and leaves out vendor command-line and NOS documents | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The tool-use training holds general examples only, and agentic use needs an external tool runtime with checked tool schemas | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 3 | The card reports no check of the 31B against methods of procedure, troubleshooting sequences included | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| 4 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 5 | Use the Decision model's label probabilities for confidence thresholds and routing; serve it on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| 4 | The Reranker loads its model code from the repository with `--trust-remote-code` | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 5 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence for thresholds and routing, and needs about 52 GB on one GPU | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 6 | BFD detects faults in the path between two forwarding engines with low latency, and LSP ping detects data-plane failures in MPLS paths | project documentation | [RFC 5880](https://www.rfc-editor.org/rfc/rfc5880), [RFC 8029](https://www.rfc-editor.org/rfc/rfc8029) |
 | 7 | TWAMP adds two-way and round-trip measurement to OWAMP | project documentation | [RFC 5357](https://www.rfc-editor.org/rfc/rfc5357) |
 | 8 | YANG-Push streams updates from a YANG datastore for remote monitoring of operational state | project documentation | [RFC 8641](https://www.rfc-editor.org/rfc/rfc8641) |
@@ -341,6 +347,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 15 | The OpenConfig BGP neighbour model reports negotiated capabilities and received prefix counters | project documentation | [OpenConfig BGP neighbour model](https://raw.githubusercontent.com/openconfig/public/master/release/models/bgp/openconfig-bgp-neighbor.yang) |
 | 16 | A workflow approval node can expire; an expired request is denied and moves to the failure path | Red Hat guidance | [Using automation execution](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html-single/using_automation_execution/index) |
 | 17 | Rules decide `notify` and `write_high` requests, and the Decision call runs only on `write_low` | project documentation | [Decision gate skip table](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call) |
+| 18 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 
 ## Deploy and verify
 
@@ -350,7 +357,7 @@ Apply these steps in order. Every action class starts at the shadow stage.
 2. Merge the probe user's rules into each router's gNSI policy, and confirm in a lab that it cannot call `ClearLSP` or `Reboot`.
 3. Build `run_probe` in the execution sandbox, with a budget below each router's control-plane policing.
 4. Build the evidence writer and the gate workflow, and test each STOP path.
-5. Deploy the slots, run tool-call smoke tests, run in shadow, and promote only through the PB-06 stage register.
+5. Deploy the slots, run tool-call smoke tests, a fixed-input output check, and the Decision golden vectors, run in shadow, and promote only through the PB-06 stage register.
 
 | Check | PB-02 gate or parameter |
 |---|---|
@@ -368,5 +375,5 @@ Apply these steps in order. Every action class starts at the shadow stage.
 - It never changes a router on its own.
 - Without a vendor LSP traceroute, the note says the hop is not localised and proposes no hop fix.
 - The probe sandbox's path to the management network, and its certificate proxy, need lab work.
-- The card reports no check against troubleshooting procedures, and Decision labels need calibration on your fixes.
-- The quality claims cover English only.
+- The cards publish no troubleshooting evaluation, and the Decision confidence floor needs calibration on your fixes.
+- The cards' evaluation covers English only.

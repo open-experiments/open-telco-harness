@@ -2300,6 +2300,7 @@ MOP_SLOTS = {"llm", "safety", "embedding", "reranker"}
 MOP_ANCHOR = (
     "https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed"
 )
+MOP_SFT_CARD = "https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint"
 RFC_6241 = "https://www.rfc-editor.org/rfc/rfc6241"
 ANSIBLE_CHECK_MODE = "https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html"
 MOP_EARLIER_IDS = SLICE_EARLIER_IDS + ("slice-fx-07", "sla-req-3304")
@@ -2374,12 +2375,17 @@ def test_mop_dry_run_tools():
 
 
 def test_mop_card_prerequisite():
+    """On the 2.5 large LLM no card publishes a MOP evaluation, so the page asks
+    for evaluation on your own MOPs against emulated devices first, quoting the
+    only published result (the SFT card's GSM8K line)."""
     bullets = re.findall(r"^- .*$", section_text(MOP, "What you need"), re.M)
     bullets += re.findall(r"^- .*$", section_text(MOP, "Limitations"), re.M)
-    hits = [b for b in bullets if MOP_ANCHOR in b and "MOP" in b]
+    hits = [b for b in bullets if MOP_SFT_CARD in b and "MOP" in b and re.search(r"(?i)emulated", b)]
     assert hits, bullets
-    claims = [r for r in _mop_sources() if MOP_ANCHOR in r[3]]
-    assert claims and re.search(r"(?i)emulated", claims[0][1]), claims
+    assert any("MOP evaluation" in b for b in bullets), bullets
+    claims = [r for r in _mop_sources() if MOP_SFT_CARD in r[3]]
+    assert claims and "GSM8K accuracy is 4.8 points below the base model." in claims[0][1], claims
+    assert MOP_ANCHOR not in body(MOP)
 
 
 def test_mop_example_ids():

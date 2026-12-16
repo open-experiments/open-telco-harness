@@ -35,7 +35,7 @@ card:
   audience: "Change engineers, approvers, and risk owners who review network changes"
   measures: ["Change failure rate", "Review time"]
   risk: "A missed MOP defect can cause an outage, so every change needs approval."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: change requests and inventory are handled regionally or centrally."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval and the evidence check run here."}
@@ -91,10 +91,10 @@ On the pull-request path, the report posts as a review comment, and the merge is
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `llm`, large | OTel-2.0-LLM-31B-IT, pinned by revision | The review agent: calls tools, checks each step, writes the report, and sends action requests | Core |
+| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | The review agent: calls tools, checks each step, writes the report, and sends action requests | Core |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Checks the evidence behind each request, one step group per call, called by the gate job | Regional |
-| `embedding` | OTel-Embedding-600M, 4B, or 8B, pinned by revision | Turns vendor documents, runbooks, and past MOPs into vectors | Regional |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Puts the best passages first | Regional |
+| `embedding` | OTel-2.5-Embedding-740M, pinned by revision | Turns vendor documents, runbooks, and past MOPs into vectors | Regional |
+| `reranker` | OTel-2.5-Reranker-1B, pinned by revision | Puts the best passages first | Regional |
 
 ### Worked example: a software upgrade with no way back
 
@@ -128,12 +128,12 @@ The agent sends the report with a reject recommendation, Safety finds the eviden
 
 ### Model call
 
-Each change makes one 31B call per tool round, one Embedding and one Reranker call per step query, and one Safety call per step group per action request, made by the gate job. Embedding, Reranker, and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the 31B in the core pool.
+Each change makes one large LLM call per tool round, one Embedding and one Reranker call per step query, and one Safety call per step group per action request, made by the gate job. Embedding, Reranker, and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM in the core pool.
 
 1. **Replay in the lab.** `llm`: `POST /v1/chat/completions` with `tools`; the typed result returns with its evidence id and hash.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<MOP review skill>"},
                   {"role": "user", "content": "Review chg-7731, MOP mop-7731-v2, steps 3 to 6"}],
      "tools": [{"type": "function", "function": {"name": "lab_replay", "description": "Run MOP steps on the emulated topology; typed outcomes only",
@@ -149,10 +149,10 @@ Each change makes one 31B call per tool round, one Embedding and one Reranker ca
     {"role": "tool", "tool_call_id": "call-4", "content": "{\"steps\": [{\"step\": 3, \"outcome\": \"pass\"}, {\"step\": 4, \"outcome\": \"pass\"}, {\"step\": 5, \"outcome\": \"fail\", \"failed_checks\": [\"bgp_sessions_established\"]}, {\"step\": 6, \"outcome\": \"not_run\", \"reason\": \"no_rollback_step\"}]}"}
     ```
 
-2. **Embed the step query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`.
+2. **Embed the step query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`, with the query prefix; passages carry `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["router software upgrade rollback to previous image after failed post-checks"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: router software upgrade rollback to previous image after failed post-checks"]}
     ```
 
     ```json
@@ -224,7 +224,7 @@ Each change makes one 31B call per tool round, one Embedding and one Reranker ca
 | Event-Driven Ansible in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Starts a review per change awaiting approval. You write the rulebook |
 | Job templates in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Run the gate of record, with the Safety evidence check, hold rule, rule outcome, approval node, re-check, execution, verification, rollback, and audit. Only they hold device write credentials |
 | Automation Orchestrator for Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Your Automation Orchestrator workflow takes over once you build and test its failure branch to end in STOP |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, and Safety; core for the 31B | Serves the slots in the shared pools. You pin each revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, and Safety; core for the large LLM | Serves the slots in the shared pools. You pin each revision |
 | Model Registry and NeMo Guardrails in Red Hat OpenShift AI | Deploy | Core | Record each checkpoint revision and its evaluation pass, and screen input and tool responses |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes each tool call against the caller's tool roles |
 | Shared MCP servers [`tmf-inventory`](../../../platform/integration/README.md#tmf-inventory), [`device-ro`](../../../platform/integration/README.md#device-ro), [`gitops-ro`](../../../platform/integration/README.md#gitops-ro), [`dryrun-sandbox`](../../../platform/integration/README.md#dryrun-sandbox), and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) | Deploy | Regional or core; `dryrun-sandbox` in the execution sandbox | Typed reads and dry runs with no commit right; the intake is the only write path. You set the allow-lists and caps |
@@ -242,26 +242,29 @@ Each change makes one 31B call per tool round, one Embedding and one Reranker ca
 
 ## What you need
 
-- [ ] Models: the slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, and Safety, and the core pool runs the 31B
-- [ ] MOP evaluation first: the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) says using it on MOPs "requires dedicated MOP-based evaluation" against emulated network operating system (NOS) instances "before deployment"
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, and Safety, and the core pool runs the large LLM
+- [ ] MOP evaluation first: no evaluation results are published apart from the GSM8K result on the [SFT card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint): "GSM8K accuracy is 4.8 points below the base model." Evaluate the agent on your own MOPs against emulated network operating system (NOS) instances before it serves
 - [ ] Dry-run tools: an emulated lab, NETCONF validate, and Ansible check mode, none of which can commit a change
 - [ ] Corpora: vendor documents, runbooks, and past MOPs with their post-change reports, each with a usage-rights entry ([PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights))
-- [ ] Reranker check: compare `/rerank` scores with `sentence-transformers` scores on held-out pairs, because the OTel rerankers are Qwen3 fine-tunes with a one-label head
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets)), and compare `/rerank` scores with `sentence-transformers` scores on held-out pairs
 - [ ] Agent identity: a workload identity bound to the read and dry-run roles and `submit_action_request` only, as PB-08 sets out
 - [ ] Traces: tool calls, dry-run results, gate decisions, and approvals, as PB-09 sets out
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -298,15 +301,15 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Golden set | Past MOPs with SME-labelled defects, scored in a digital twin or emulated lab, because the card asks for dedicated MOP-based evaluation before deployment | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
+| Golden set | Past MOPs with SME-labelled defects, scored in a digital twin or emulated lab, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Sandbox egress | An owner decision and a security review for the egress dry runs need: the lab namespace, the Kubernetes API, and the configuration backup store, and for production validate the target devices; until then, reports only | [PB-08 Security, identity, and sandbox](https://github.com/open-experiments/open-telco-harness/blob/main/platform/security-identity-sandbox/README.md) |
 | Tool contracts | A pinned contract for each read and dry-run tool, with change requests as in TMF655 and NETCONF validate for dry runs | [TMF655 Change Management repository](https://github.com/tmforum-apis/TMF655_ChangeManagement), [RFC 6241 validate capability](https://www.rfc-editor.org/rfc/rfc6241#section-8.6) |
 | Change system and MOP format | Whether your change requests live in TMF655 or an ITSM tool, and whether MOPs are documents, wiki pages, structured templates, or playbooks | [TMF655 Change Management repository](https://github.com/tmforum-apis/TMF655_ChangeManagement) |
 | Lab fidelity | Vendor network operating system images for each target platform, tested on past changes with known outcomes, because open source routing images say little about a vendor router | [GSMA inspect-kathara repository](https://github.com/gsma-labs/inspect-kathara) |
 | Device dry-run support | Which platforms accept validate on a complete configuration, check more than syntax, and let access control limit the dry-run account; and whether check mode works with a read-only account | [RFC 6241 validate capability](https://www.rfc-editor.org/rfc/rfc6241#section-8.6) |
 | Configuration source | The backup or source-of-truth system that holds full device configurations, read only inside the sandbox | [RFC 6241](https://www.rfc-editor.org/rfc/rfc6241#section-8.6) |
-| Domain corpus | Vendor command references, NOS documents, runbooks, and past MOPs in retrieval, each with a usage-rights entry, because the card's training leaves out vendor command references and NOS documentation | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Language scope | Tests in every language your MOPs are written in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Domain corpus | Vendor command references, NOS documents, runbooks, and past MOPs in retrieval, each with a usage-rights entry, with recall measured on your own questions, because the Embedding card publishes no retrieval results | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| Language scope | Tests in every language your MOPs are written in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -348,9 +351,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | No benchmark has checked the 31B's step-by-step procedures on real or emulated network devices, and using it on MOPs requires dedicated MOP-based evaluation, for example against emulated NOS instances in a digital twin, before deployment | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| 2 | The 31B training leaves out vendor command references and NOS documentation, and change-approval records such as MOP approval and closure records | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 | 4 | The Safety model answers from the retrieved context, or returns a fixed refusal sentence when the context is missing or insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 5 | TMF655 is the TM Forum Open API for change management; a change request carries attachments, notes, risk, and a risk mitigation plan, and the API raises an event when a change needs approval | project documentation | [TMF655 Change Management repository](https://github.com/tmforum-apis/TMF655_ChangeManagement) |
 | 6 | TMF639 is the TM Forum Open API for resource inventory, and TMF638 is the one for service inventory | project documentation | [TMF639 Resource Inventory repository](https://github.com/tmforum-apis/TMF639_ResourceInventory), [TMF638 Service Inventory repository](https://github.com/tmforum-apis/TMF638_ServiceInventory) |
@@ -372,7 +375,7 @@ Apply these settings in order. Every action class starts at the shadow stage, an
 2. Run the MOP-based evaluation on your own MOPs in an emulator such as GSMA's inspect-kathara.
 3. Connect the read tools and the dry-run tools in the execution sandbox, lab first, and register every approval recommendation and `mop.pr_merge_run` as `write_high`.
 4. Register the corpora, then deploy Embedding and Reranker and run the reranker score check.
-5. Deploy Safety at the regional site, then the 31B at the core.
+5. Deploy Safety at the regional site, then the large LLM at the core, and run a fixed-input output check.
 6. Have each owner load the parameters from Governance, with every class at the shadow stage.
 7. Run PB-02 offline acceptance on past MOPs, with trajectory checks.
 8. Promote to the assist stage, then the recommend stage, only through the PB-06 stage register.
@@ -392,8 +395,8 @@ Apply these settings in order. Every action class starts at the shadow stage, an
 ## Limitations
 
 - It never executes a MOP; every change runs as an approved job after the change approver signs off.
-- MOP validation is not part of the model's evaluation, as the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) states, so evaluate it on your own MOPs and emulated devices first.
+- No card publishes a MOP evaluation, so evaluate the agent on your own MOPs and emulated devices first.
 - A clean dry run is evidence, not proof: check mode reports nothing for modules without check mode support, validate may check syntax only, and an emulated lab may not match your vendor's devices.
 - Dry runs need sandbox egress that PB-08 does not allow, so the flow posts reports only until your security review accepts it. Check mode stays in the lab until a read-only device account is shown.
-- Vendor command references and NOS documentation are not in the 31B training, as the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) states, and the quality claims cover English only.
+- The cards' evaluation covers English only, so other languages need their own evaluation.
 - The AI Act class is your legal team's call, recorded in the [classification record](../../../platform/compliance-operating-model/README.md).
