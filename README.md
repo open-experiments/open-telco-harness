@@ -27,6 +27,7 @@ In this repository, "OTel" means the OTel model family, not OpenTelemetry.
 - [Glossary](framework/glossary.md): one meaning per term.
 - [Style guide](framework/style-guide.md): page skeletons, budgets, and writing rules.
 - [Review checklist](framework/review-checklist.md): what a doc needs before it's done.
+- [Moving to OTel 2.5](architecture/moving-to-otel-2-5.md): what changes when a slot moves to OTel 2.5, and what to do.
 - [Write a blueprint](https://open-experiments.github.io/open-telco-harness/templates/): how to propose a use case, the three templates, and the checks every page passes.
 - [Templates](templates/): the raw template files.
 

@@ -267,7 +267,7 @@ Load adapters only at start, pinned by digest. Never enable runtime adapter load
 
 ### Slot contracts
 
-Every recipe's model calls follow these request and response contracts. The `2.5`, `2.0`, and `1.x` labels name the OTel generation of each slot's checkpoint. The large LLM, Decision, Embedding, and Reranker have 2.5 contracts; their 2.0 and 1.x contracts stay for tier fallback and mixed estates. Safety and the small LLM use 1.0 checkpoints, labelled `1.x` like Classification, which has no versioned collection.
+Every recipe's model calls follow these request and response contracts. The `2.5`, `2.0`, and `1.x` labels name the OTel generation of each slot's checkpoint. The large LLM, Decision, Embedding, and Reranker have 2.5 contracts; their 2.0 and 1.x contracts stay for tier fallback and mixed estates, as [Moving to OTel 2.5](../../architecture/moving-to-otel-2-5.md) explains. Safety and the small LLM use 1.0 checkpoints, labelled `1.x` like Classification, which has no versioned collection.
 
 The endpoints and response fields follow vLLM's [OpenAI-compatible](https://docs.vllm.ai/en/latest/serving/online_serving/) and [pooling](https://docs.vllm.ai/en/latest/models/pooling_models/) server APIs. The prompt templates, the Decision and Safety fixed parameters, and the abstain phrases follow the model cards. Run each contract against your own serving stack before a recipe relies on it, as the slot contract gate in [Sources and acceptance](#sources-and-acceptance) sets out.
 

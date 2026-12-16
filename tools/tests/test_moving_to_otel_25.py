@@ -234,3 +234,44 @@ def test_in_proposal_order():
     assert "(../architecture/moving-to-otel-2-5.md)" in (REPO_ROOT / "proposal/index.md").read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "platform/intake-model-selection/README.md",
+        "platform/serving-routing-placement/README.md",
+    ],
+)
+def test_platform_pages_link_it(path):
+    text = (REPO_ROOT / path).read_text(encoding="utf-8")
+    assert "](../../architecture/moving-to-otel-2-5.md)" in text
+
+
+def test_readme_links_it():
+    text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    how = text[text.index("## How to read") : text.index("## How to lint")]
+    assert "](architecture/moving-to-otel-2-5.md)" in how
+
+
+def test_explorer_home_links_it():
+    import yaml
+
+    text = (REPO_ROOT / "explorer/src/content/copy.md").read_text(encoding="utf-8")
+    fm = yaml.safe_load(text.split("---", 2)[1]) if text.startswith("---") else yaml.safe_load(text)
+    links = fm["home"]["architects"]["links"]
+    assert {"label": "Moving to OTel 2.5", "path": "architecture/moving-to-otel-2-5/"} in links
+
+
+def test_architecture_index_matches_runtimes():
+    text = (REPO_ROOT / "architecture/index.md").read_text(encoding="utf-8")
+    assert "Every slot runs on Red Hat AI Inference" not in text
+    assert "strands-decider" in text
+
+
+def test_placement_page_follows_the_fallback():
+    text = (REPO_ROOT / "architecture/placement.md").read_text(encoding="utf-8")
+    assert text.count(REASON) == 1
+    assert "regional-80" not in text
+    assert "Decision 2.5" in text and "Decision 2.0" in text
+    assert "second GPU" in text

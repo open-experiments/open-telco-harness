@@ -183,6 +183,8 @@ home:
         path: framework/
       - label: Architecture overview
         path: architecture/
+      - label: Moving to OTel 2.5
+        path: architecture/moving-to-otel-2-5/
       - label: Platform blueprints
         path: platform/
       - label: All recipes

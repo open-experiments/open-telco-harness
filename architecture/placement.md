@@ -45,6 +45,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 Models and adapters reach edge sites through OpenShift GitOps and Red Hat Advanced Cluster Management. The core builds, evaluates, and versions each model, and the fleet hub copies it to each site before rollout.
 
+### Decision generation by setup
+
+The regional 96 GB setup and the core pools run Decision 2.5 ([Decision 2.5 card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)). The regional setups with one or two 48 GB GPUs run Decision 2.0. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+A page that also puts the large LLM on the regional GPU, such as [alarm triage](../catalog/network-operations/alarm-triage-adaptation/README.md), needs a second GPU there, or stays on Decision 2.0. The far edge keeps its current models. [Moving to OTel 2.5](moving-to-otel-2-5.md) covers the other slots.
+
 ### Far edge on CPU only
 
 A far-edge server with no accelerator, such as a single-node OpenShift server shared with a vDU, can still serve these roles on the CPU image of Red Hat AI Inference, `vllm-cpu-rhel9` ([release notes](https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-350-ga-release-notes_release-notes)):
@@ -84,3 +89,4 @@ Before rollout, the operator runs the platform latency tests with the AI workloa
 - [Adaptation ladder](adaptation-ladder.md): the adaptation work that stays in the core
 - [Readiness questions](../framework/index.md): the serving and placement question this page answers
 - [Crosswalk](crosswalk.md): where placement sits among the extension rows
+- [Moving to OTel 2.5](moving-to-otel-2-5.md): which setups run which OTel generation

@@ -15,7 +15,7 @@ otel_slots: ["llm", "embedding", "reranker", "safety", "decision", "classificati
 | Field | Value |
 |---|---|
 | Question answered | How do the six OTel model slots map onto Red Hat products, and how do requests flow? |
-| Answer | Every slot runs on Red Hat AI Inference (vLLM) behind gateways, and guardrails plus a Decision-model gate sit between the agent and any change to the network |
+| Answer | The generative and pooling slots run on Red Hat AI Inference (vLLM), and Decision 2.5 runs on its own upstream server, strands-decider, all behind gateways. Guardrails plus a Decision-model gate sit between the agent and any change to the network |
 | Audience | Architects and platform teams |
 | OTel slots | All six: LLM, Embedding, Reranker, Safety, Decision, Classification |
 | Platform blueprints | PB-04, PB-05, PB-06, PB-07, PB-08, PB-11 |
@@ -42,7 +42,7 @@ The design names model slots, not checkpoints, because OTel checkpoints keep cha
 | Embedding | Turns documents and queries into vectors for retrieval | Red Hat AI Inference (vLLM) in pooling mode on KServe |
 | Reranker | Reorders retrieved passages so the best evidence comes first | Red Hat AI Inference (vLLM) in pooling mode on KServe |
 | Safety | Checks whether the evidence the LLM used supports an answer, through the card's abstain signal; its own answer is discarded | Red Hat AI Inference (vLLM) on KServe |
-| Decision | Gives the gate label (LOOK, NOTIFY, REVIEW, ACT, or STOP, with label probabilities) where the policy lets it change the outcome | Red Hat AI Inference (vLLM) on KServe, with log probabilities turned on |
+| Decision | Gives the gate label (LOOK, NOTIFY, REVIEW, ACT, or STOP, with label probabilities) where the policy lets it change the outcome | Decision 2.5 on the upstream strands-decider server behind the gateway; Decision 2.0 on Red Hat AI Inference (vLLM) on KServe, with log probabilities turned on, where a setup can't hold 2.5 ([Moving to OTel 2.5](moving-to-otel-2-5.md)) |
 | Classification | Assigns fixed root-cause labels, offered to the agent as a governed tool | Red Hat AI Inference (vLLM) in pooling mode on KServe |
 
 ![Architecture overview: inputs pass guardrails to the agent runtime, which reaches models through the AI Gateway, tools through the MCP Gateway, and the network only through the Decision gate](diagrams/overview.svg)
@@ -54,7 +54,7 @@ The layers extend the components of Table 1 in the [Red Hat Developer blueprint 
 | Layer | Plane | Role | Red Hat product used |
 |---|---|---|---|
 | Data and knowledge | Data and execution | Load, embed, store, and rerank operator knowledge; [PB-11](../platform/bring-your-own-data/README.md) lists the data and policies to bring by network domain and harness mechanism | Vector store; OTel Embedding and Reranker on Red Hat AI Inference (vLLM) with KServe; Data Science Pipelines for loading |
-| Model endpoint inferencing | Data and execution | Run every OTel slot behind an OpenAI-compatible API | Red Hat AI Inference (vLLM) on KServe; Distributed Inference with llm-d for generative slots in the core |
+| Model endpoint inferencing | Data and execution | Run every OTel slot behind the gateway, on an OpenAI-compatible API or, for Decision 2.5, its own `/v1/systemone` API | Red Hat AI Inference (vLLM) on KServe; Distributed Inference with llm-d for generative slots in the core; strands-decider for Decision 2.5 |
 | Network capabilities | Data and execution | Offer read, notify, and action-request tools for network and business systems | Standards-based MCP servers (TM Forum, CAMARA, device command line); classifier-as-tool |
 | AI Gateway | Data and execution | Decide who may call which model, which slot handles a request, and which replica serves it | Models-as-a-Service front door; your routing rules, by request type and tool set; llm-d scheduler for replica choice |
 | MCP Gateway | Data and execution | Authorize every tool call by token claims, and apply rate limits and audit | MCP gateway in Red Hat Connectivity Link with Kuadrant policies and Keycloak |
@@ -139,4 +139,5 @@ The agent reads and notifies through the MCP Gateway and asks for a change throu
 - [Decision gate](decision-gate.md): the label policy behind the investigate-then-act flow
 - [Adaptation ladder](adaptation-ladder.md): how each slot is fitted to an operator's network
 - [Placement tiers](placement.md): which slots run at the far edge, regional sites, and the core
+- [Moving to OTel 2.5](moving-to-otel-2-5.md): what changes when a slot moves to OTel 2.5
 - [Crosswalk](crosswalk.md): how these layers line up with Table 1 of the agent blueprint article

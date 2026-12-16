@@ -103,7 +103,7 @@ This page states what the licences say; your legal team decides what they mean f
 
 Checked against the model cards on 2026-11-11, and the 2.5 rows on 2026-12-15; the family changes. The table groups the smaller checkpoints by licence family, so check each card on Hugging Face for the full list. The safety, embedding, and smaller LLM cards ask users to comply with both the OTel release licence and the upstream base-model licence or terms.
 
-The 2.5 rows use the renamed repositories; the card texts still name the older `-Checkpoint` ids. The 2.0 and 1.x rows stay for setups that can't hold a 2.5 model and for estates that mix generations. Each 2.5 card says its weights may be updated over time, so pin the revision.
+The 2.5 rows use the renamed repositories; the card texts still name the older `-Checkpoint` ids. The 2.0 and 1.x rows stay for setups that can't hold a 2.5 model and for estates that mix generations; [Moving to OTel 2.5](../../architecture/moving-to-otel-2-5.md) sets out what changes per slot. Each 2.5 card says its weights may be updated over time, so pin the revision.
 
 The SFT card publishes the only 2.5 evaluation result: "GSM8K accuracy is 4.8 points below the base model." The 2.5 cards describe their evaluation sets, but no other evaluation results are published.
 
