@@ -7,11 +7,20 @@ recipe's own What you need and Governance tables, then precomputes every
 use case x setup x batch state: tier cards, fit per GPU, key settings, model
 variants, the quantized-check flag, and each advanced option's state.
 
-Fit rule: count weights only. Start each slot at its smallest published GPU
-build (the small LLM at its fit_reference build), pack the slots per GPU
-largest first, and band each GPU by its share of memory. While a GPU is not in
-the fits band, swap the heaviest slot on it that has an operator-made FP8 build
+Fit rule: count weights only. Start each slot at the smallest published build of
+the generation the page declares (slot_generations), or the setup's fallback
+generation when its generation_fallback names the role (the small LLM at its
+fit_reference build); a role the page declares no generation for starts at its
+smallest published build. Pack the slots per GPU largest first, and band each
+GPU by its share of memory. While a GPU is not in the fits band, swap the
+heaviest slot on it that has an operator-made FP8 build of the same generation
 and pack again. Core setups use the published builds and show no fit bar.
+
+Key settings follow the chosen generation: a per-slot flags block shows when
+one of its roles runs at its generation (a block without one applies to any),
+and a per-setup row with when_generations shows only for those generations.
+Option details scoped to some generations (options.yaml scopes) show only when
+one of their roles runs at a named generation in the state.
 A CPU-only setup has one state, shows no fit bar, and sums the weights of its
 far-edge slots against the memory the operator sets aside. Its slots start at
 their published CPU build where one exists, and a recipe that places a role at
@@ -66,7 +75,7 @@ from tools.site.render_bring import (
     SKIPPED_DOMAINS,
 )
 from tools.site.render_sandbox import FIT_LABELS, FIT_ORDER
-from tools.site.render_serving import _source_labels
+from tools.site.render_serving import _scopes, _source_labels
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = ROOT / "explorer/src/generated/explorer.json"
@@ -244,33 +253,58 @@ def _is_cpu(setup: dict) -> bool:
     return setup["accelerators"] is None
 
 
-def _start_variant(role: str, variants, cpu: bool = False) -> dict:
-    """Smallest published GPU build for a role; the small LLM uses its fit_reference build.
+def wanted_generation(role: str, setup: dict | None, slot_generations: dict | None) -> tuple[str | None, bool]:
+    """(generation, fallback) for a role at a setup.
 
+    The page's declared generation, unless the setup's generation_fallback names the
+    role with another generation; fallback is true when the setup changed it. A role
+    the page declares no generation for returns (None, False): any generation.
+    """
+    gen = (slot_generations or {}).get(role)
+    fallback = ((setup or {}).get("generation_fallback") or {}).get(role)
+    if gen is not None and fallback is not None and fallback != gen:
+        return str(fallback), True
+    return (str(gen) if gen is not None else None), False
+
+
+def _start_variant(role: str, variants, cpu: bool = False, generation: str | None = None) -> dict:
+    """The lightest published GPU build of a role at a generation (any when None).
+
+    The small LLM uses its fit_reference build when that build has the generation.
     With cpu true, a role that has a published CPU build (gpu false) starts there.
     """
+    pool = [v for v in variants if v["role"] == role and (generation is None or v.get("generation") == generation)]
     if cpu:
-        cpu_builds = [v for v in variants if v["role"] == role and not v["gpu"] and v["source"] == "published"]
+        cpu_builds = [v for v in pool if not v["gpu"] and v["source"] == "published"]
         if cpu_builds:
             return min(cpu_builds, key=lambda v: v["weights_gb"])
     if role == "llm-small":
-        refs = [v for v in variants if v["role"] == role and v.get("fit_reference")]
-        if len(refs) != 1:
+        all_refs = [v for v in variants if v["role"] == role and v.get("fit_reference")]
+        if len(all_refs) != 1:
             raise SystemExit(
-                f"data/serving/slot-variants.yaml: llm-small needs exactly one fit_reference variant, found {len(refs)}"
+                "data/serving/slot-variants.yaml: llm-small needs exactly one fit_reference variant, "
+                f"found {len(all_refs)}"
             )
-        return refs[0]
-    published = [v for v in variants if v["role"] == role and v["gpu"] and v["source"] == "published"]
+        refs = [v for v in pool if v.get("fit_reference")]
+        if refs:
+            return refs[0]
+    published = [v for v in pool if v["gpu"] and v["source"] == "published"]
     if not published:
-        raise SystemExit(f"data/serving/slot-variants.yaml: no published GPU variant for role {role}")
+        at = f" at OTel generation {generation}" if generation is not None else ""
+        raise SystemExit(f"data/serving/slot-variants.yaml: no published GPU variant for role {role}{at}")
     return min(published, key=lambda v: v["weights_gb"])
 
 
-def _fp8_variant(role: str, variants) -> dict | None:
+def _fp8_variant(role: str, variants, generation: str | None = None) -> dict | None:
+    """The role's smallest operator-made FP8 GPU build, of the generation when one is given."""
     builds = [
         v
         for v in variants
-        if v["role"] == role and v["gpu"] and v["source"] == "operator-made" and v["precision"] == "fp8"
+        if v["role"] == role
+        and v["gpu"]
+        and v["source"] == "operator-made"
+        and v["precision"] == "fp8"
+        and (generation is None or v.get("generation") == generation)
     ]
     return min(builds, key=lambda v: v["weights_gb"]) if builds else None
 
@@ -285,8 +319,8 @@ def _shown_pct(share: float, bands: dict) -> float:
 
 
 def _smaller_fp8(role: str, current: dict, variants) -> dict | None:
-    """The role's operator-made FP8 build, only when it is smaller than the current build."""
-    build = _fp8_variant(role, variants)
+    """The role's operator-made FP8 build of the current build's generation, only when smaller."""
+    build = _fp8_variant(role, variants, current.get("generation"))
     if build and build["id"] != current["id"] and build["weights_gb"] < current["weights_gb"]:
         return build
     return None
@@ -314,14 +348,21 @@ def _gpu_fit(bins, gpu_gb: float, bands: dict) -> list[dict]:
     return fit
 
 
-def choose_variants(roles, setup: dict, variants, bands: dict):
+def choose_variants(roles, setup: dict, variants, bands: dict, slot_generations: dict | None = None):
     """Pick a build per placed role for a setup. Returns (variants in role order, fit per GPU).
 
-    Core setups keep the published builds and return no fit. Regional setups
-    swap to operator-made FP8 builds, heaviest first on a GPU that is not in
-    the fits band, until every GPU fits or no FP8 build is left.
+    Each role starts at the generation wanted_generation gives (the page's declared
+    generation, or the setup's fallback). Core setups keep the published builds and
+    return no fit. Regional setups swap to operator-made FP8 builds of the same
+    generation, heaviest first on a GPU that is not in the fits band, until every
+    GPU fits or no FP8 build is left.
     """
-    current = {role: _start_variant(role, variants, cpu=_is_cpu(setup)) for role in roles}
+    current = {
+        role: _start_variant(
+            role, variants, cpu=_is_cpu(setup), generation=wanted_generation(role, setup, slot_generations)[0]
+        )
+        for role in roles
+    }
     if setup["tier"] != "regional" or _is_cpu(setup) or not roles:
         return [current[r] for r in roles], []
     acc = setup["accelerators"]
@@ -345,7 +386,7 @@ def choose_variants(roles, setup: dict, variants, bands: dict):
                 break
         if candidate is None:
             break
-        current[candidate] = _fp8_variant(candidate, variants)
+        current[candidate] = _smaller_fp8(candidate, current[candidate], variants)
         swapped.add(candidate)
     fp8_arch = acc["arch"] in FP8_ARCHES
     for f in fit:
@@ -357,7 +398,7 @@ def choose_variants(roles, setup: dict, variants, bands: dict):
     return [current[r] for r in roles], fit
 
 
-def _cpu_fit(roles, setup: dict, variants) -> dict | None:
+def _cpu_fit(roles, setup: dict, variants, slot_generations: dict | None = None) -> dict | None:
     """Weights of the far-edge slots on a CPU-only setup, from their CPU-preferred builds.
 
     No band and no percent: the operator compares the sum with the memory set aside
@@ -367,7 +408,13 @@ def _cpu_fit(roles, setup: dict, variants) -> dict | None:
     if not _is_cpu(setup) or not roles:
         return None
     slots = [
-        {"role": r, "slot_name": ROLE_NAMES[r], "weights_gb": _start_variant(r, variants, cpu=True)["weights_gb"]}
+        {
+            "role": r,
+            "slot_name": ROLE_NAMES[r],
+            "weights_gb": _start_variant(
+                r, variants, cpu=True, generation=wanted_generation(r, setup, slot_generations)[0]
+            )["weights_gb"],
+        }
         for r in roles
     ]
     return {
@@ -379,6 +426,25 @@ def _cpu_fit(roles, setup: dict, variants) -> dict | None:
 
 FIT_NOTES = {"fits": None, "tight": "still-tight", "too-tight": "still-too-tight"}
 BAND_ORDER = ("fits", "tight", "too-tight")
+
+
+def _in_scope(scope: dict, generations: dict) -> bool:
+    """True when one of the scope's roles runs at one of the generations it names."""
+    return any(set(generations.get(role) or ()) & {str(g) for g in allowed} for role, allowed in scope.items())
+
+
+def _offered_details(option: dict, generations: dict) -> dict:
+    """The option's set, limits and related entries for the generations a state shows."""
+    scopes = _scopes(option)
+
+    def keep(item: str) -> bool:
+        return item not in scopes or _in_scope(scopes[item], generations)
+
+    return {
+        "set": [i for i in option.get("set") or [] if keep(i)],
+        "limits": [i for i in option.get("limits") or [] if keep(i)],
+        "related": [r for r in option.get("related") or [] if keep(r["title"])],
+    }
 
 
 def worst_band(fit) -> str:
@@ -395,6 +461,7 @@ def option_state(
     band_after: str = "fits",
     placement: dict | None = None,
     swapped_roles: list[str] | None = None,
+    generations: dict | None = None,
 ) -> dict:
     """State of one advanced option for a use case at a setup and batch value.
 
@@ -411,6 +478,11 @@ def option_state(
     swapped_roles lists the roles the fit rule swapped to FP8 builds, in placement
     order. A fit-dependent option that helps returns reason id fp8-swapped with
     those roles in reason_roles, so its reason names only the swapped slots.
+
+    generations maps each role the state shows to the set of its builds'
+    generations. An option scoped as a whole (its generations field) does not
+    apply when none of its roles runs at a generation it names (reason id
+    other-generation).
     """
     props = {
         "tier": setup["tier"],
@@ -419,6 +491,15 @@ def option_state(
         "arch": setup["accelerators"]["arch"],
         "fp8_swap": "yes" if fp8_swap else "no",
     }
+    if generations is not None and option.get("generations") and not _in_scope(option["generations"], generations):
+        return {
+            "state": "not-applicable",
+            "reason_id": "other-generation",
+            "reason_text": None,
+            "reason_roles": [],
+            "would_help": False,
+            "fit_note_id": None,
+        }
     fit_dependent = any(r["rule"] == "fp8_swap" for r in option.get("applies_when") or [])
     helps = {w["use_case"]: w["reason"] for w in option.get("where_it_helps") or []}
     would_help = use_case_id in helps
@@ -631,32 +712,49 @@ def _need(mapping: dict, key: str, where: str):
     return mapping[key]
 
 
-def _tier_cards(placement: dict, setup: dict) -> list[dict]:
+def _tier_cards(placement: dict, setup: dict, rows: list[dict] | None = None) -> list[dict]:
+    """One card per tier. rows (model rows of every tier) add each slot's checkpoint and generation."""
+    by_key = {(r["tier"], r["role"]): r for r in rows or []}
     cards = []
     for tier in TIERS:
         entry = placement.get(tier) or {}
         runs = entry.get("runs") or []
+        slots = []
+        for r in runs:
+            slot = {"role": r, "slot_name": ROLE_NAMES[r]}
+            row = by_key.get((tier, r))
+            if row:
+                slot.update(checkpoint=row["checkpoint"], generation=row["generation"], fallback=row["fallback"])
+            slots.append(slot)
         cards.append(
             {
                 "tier": tier,
                 "used": bool(runs),
                 "matches_setup": tier == setup["tier"],
-                "slots": [{"role": r, "slot_name": ROLE_NAMES[r]} for r in runs],
+                "slots": slots,
                 "note": entry.get("note") or "",
             }
         )
     return cards
 
 
-def _setup_row_applies(row: dict, setup: dict, batch: str | None, roles: list[str], swapped: bool) -> bool:
+def _setup_row_applies(
+    row: dict, setup: dict, batch: str | None, roles: list[str], swapped: bool, gens: dict | None = None
+) -> bool:
     """A per-setup row shows for its setup and batch value, and only when its
-    when_roles (a role placed at the tier) and when_fp8_swap (an FP8 build was
-    swapped in) conditions hold."""
+    when_roles (a role placed at the tier), when_fp8_swap (an FP8 build was
+    swapped in) and when_generations (a role runs at a named generation)
+    conditions hold. gens maps each role at the tier to its build's generation."""
+    when_gens = row.get("when_generations")
     return (
         row["setup"] == setup["id"]
         and row.get("when_batch") in (None, batch)
         and (not row.get("when_roles") or bool(set(row["when_roles"]) & set(roles)))
         and (not row.get("when_fp8_swap") or swapped)
+        and (
+            not when_gens
+            or any(r in roles and (gens or {}).get(r) in [str(g) for g in allowed] for r, allowed in when_gens.items())
+        )
     )
 
 
@@ -668,7 +766,18 @@ def _sources(urls: list[str], labels: dict[str, str], where: str) -> list[dict]:
     return [{"url": u, "label": labels[u]} for u in urls]
 
 
-def _flags(flags: dict, setup: dict, batch: str | None, roles: list[str], swapped: bool, labels: dict) -> list[dict]:
+def _flags(
+    flags: dict,
+    setup: dict,
+    batch: str | None,
+    roles: list[str],
+    swapped: bool,
+    labels: dict,
+    gens: dict | None = None,
+) -> list[dict]:
+    """Key settings for a state. gens maps each role at the tier to its build's generation;
+    a per-slot block shows when one of its roles runs at the block's generation (a block
+    without a generation applies to any). Without gens every block of a placed role shows."""
     out = [
         {
             "setting": r["setting"],
@@ -678,10 +787,14 @@ def _flags(flags: dict, setup: dict, batch: str | None, roles: list[str], swappe
             "sources": _sources([r["source"]], labels, f"data/serving/flags.yaml: per_setup {r['setting']}"),
         }
         for r in flags["per_setup"]
-        if _setup_row_applies(r, setup, batch, roles, swapped)
+        if _setup_row_applies(r, setup, batch, roles, swapped, gens)
     ]
     for block in flags["per_slot"]:
-        if set(roles) & set(block["roles"]):
+        placed_roles = [r for r in block["roles"] if r in roles]
+        block_gen = block.get("generation")
+        if gens is not None and block_gen is not None:
+            placed_roles = [r for r in placed_roles if gens.get(r) == str(block_gen)]
+        if placed_roles:
             sources = _sources(block["sources"], labels, f"data/serving/flags.yaml: per_slot {block['id']}")
             for line in block["lines"]:
                 out += [
@@ -697,7 +810,8 @@ def _flags(flags: dict, setup: dict, batch: str | None, roles: list[str], swappe
     return out
 
 
-def _variant_rows(chosen, tier: str) -> list[dict]:
+def _variant_rows(chosen, tier: str, setup: dict | None = None, slot_generations: dict | None = None) -> list[dict]:
+    """Model rows. fallback is true where the setup's generation_fallback changed the build's generation."""
     return [
         {
             "role": v["role"],
@@ -705,6 +819,8 @@ def _variant_rows(chosen, tier: str) -> list[dict]:
             "tier": tier,
             "variant_id": v["id"],
             "checkpoint": v["checkpoint"],
+            "generation": v["generation"],
+            "fallback": wanted_generation(v["role"], setup, slot_generations)[1],
             "precision": v["precision"],
             "operator_made": v["source"] == "operator-made",
             "model_card": v["model_card"],
@@ -717,33 +833,64 @@ def _variant_rows(chosen, tier: str) -> list[dict]:
 OPTION_TEXT_KEYS = ("name", "engine", "tiers", "what", "set", "check", "limits", "related", "excluded_slots")
 
 
-def _state(uc_id, placement, setup, batch, data) -> dict:
+def _second_gpu_note(setup: dict, chosen: list[dict], fit: list[dict]) -> bool:
+    """True on a regional setup where Decision 2.5 and the large LLM share a GPU that is over.
+
+    The site then needs a second GPU, or stays on Decision 2.0.
+    """
+    if setup["tier"] != "regional" or _is_cpu(setup):
+        return False
+    by_role = {v["role"]: v for v in chosen}
+    decision = by_role.get("decision")
+    if not decision or decision.get("generation") != "2.5" or "llm-large" not in by_role:
+        return False
+    return any(
+        f["band"] == "too-tight" and {"decision", "llm-large"} <= {s["role"] for s in f["slots"]} for f in fit
+    )
+
+
+def _state(uc_id, placement, setup, batch, data, slot_generations: dict | None = None) -> dict:
     roles = list((placement.get(setup["tier"]) or {}).get("runs") or [])
-    chosen, fit = choose_variants(roles, setup, data["variants"], data["bands"])
-    variants = _variant_rows(chosen, setup["tier"])
-    # Slots at the other tiers keep their starting build, so Models shows every slot.
+    chosen, fit = choose_variants(roles, setup, data["variants"], data["bands"], slot_generations)
+    variants = _variant_rows(chosen, setup["tier"], setup, slot_generations)
+    # Slots at the other tiers keep their starting build at the page's declared
+    # generation (the setup's fallback is for its own tier), so Models shows every slot.
     other_tier_variants = []
     for tier in TIERS:
         if tier == setup["tier"]:
             continue
         runs = list((placement.get(tier) or {}).get("runs") or [])
-        other_tier_variants += _variant_rows([_start_variant(r, data["variants"]) for r in runs], tier)
+        starts = [
+            _start_variant(r, data["variants"], generation=wanted_generation(r, None, slot_generations)[0])
+            for r in runs
+        ]
+        other_tier_variants += _variant_rows(starts, tier, None, slot_generations)
     swapped_roles = [v["role"] for v in variants if v["operator_made"]]
     swapped = bool(swapped_roles)
     cpu = _is_cpu(setup)
+    tier_gens = {v["role"]: v["generation"] for v in variants}
+    shown_gens: dict[str, set] = {}
+    for v in variants + other_tier_variants:
+        shown_gens.setdefault(v["role"], set()).add(v["generation"])
     options = []
     # A CPU-only setup has no advanced options: every option reads the setup's GPUs.
     for opt in [] if cpu else data["options"]:
         row = {"id": opt["id"], **{k: opt.get(k) for k in OPTION_TEXT_KEYS}}
+        row.update(_offered_details(opt, shown_gens))
         row["sources"] = _sources(opt["sources"], data["source_labels"], f"data/serving/options.yaml: {opt['id']}")
-        row.update(option_state(opt, setup, batch, uc_id, swapped, worst_band(fit), placement, swapped_roles))
+        row.update(
+            option_state(opt, setup, batch, uc_id, swapped, worst_band(fit), placement, swapped_roles, shown_gens)
+        )
         options.append(row)
     return {
-        "tiers": _tier_cards(placement, setup),
+        "tiers": _tier_cards(placement, setup, variants + other_tier_variants),
         "fit": fit,
         "runs_here": bool(roles),
-        "cpu_fit": _cpu_fit(roles, setup, data["variants"]),
-        "flags": _flags(data["flags"], setup, None if cpu else batch, roles, swapped, data["source_labels"]),
+        "second_gpu_note": _second_gpu_note(setup, chosen, fit),
+        "cpu_fit": _cpu_fit(roles, setup, data["variants"], slot_generations),
+        "flags": _flags(
+            data["flags"], setup, None if cpu else batch, roles, swapped, data["source_labels"], tier_gens
+        ),
         "variants": variants,
         "other_tier_variants": other_tier_variants,
         "quantized_check": any(v["operator_made"] for v in variants),
@@ -849,6 +996,12 @@ def _use_case(path: Path, repo_root: Path, data: dict) -> dict | None:
     for slot in fm["otel_slots"]:
         if slot not in SLOT_NAMES:
             raise SystemExit(f"{rel}: otel_slots has unknown slot {slot}")
+    slot_generations = fm.get("slot_generations") or {}
+    if not isinstance(slot_generations, dict):
+        raise SystemExit(f"{rel}: slot_generations must map roles to OTel generations")
+    for role in slot_generations:
+        if role not in ROLE_NAMES:
+            raise SystemExit(f"{rel}: slot_generations has unknown role {role}")
     stage_id = STAGE_IDS[fm["autonomy_ceiling"]]
     platform_rows = _platform_rows(doc, rel)
     actions = _table(doc, rel, "actions")
@@ -858,7 +1011,10 @@ def _use_case(path: Path, repo_root: Path, data: dict) -> dict | None:
         if not row[who]:
             raise SystemExit(f"{rel}: parameter {row[0]} has an empty Who sets it cell")
     states = {
-        setup["id"]: {batch: _state(fm["id"], placement, setup, batch, data) for batch in _batch_values(setup)}
+        setup["id"]: {
+            batch: _state(fm["id"], placement, setup, batch, data, slot_generations)
+            for batch in _batch_values(setup)
+        }
         for setup in data["setups"]
     }
     return {

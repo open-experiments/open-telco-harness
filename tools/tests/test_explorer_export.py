@@ -508,10 +508,14 @@ LARGE_LLM_ON_REGIONAL = "alarm-triage-adaptation"
 
 
 def regional_decision_pages():
-    """(slug, regional roles) for every page that runs Decision at the regional tier."""
+    """(slug, regional roles) for every catalog use-case page, ideas included, that runs
+    Decision at the regional tier. Ideas leave the gallery, but their placement still
+    has to fit, so the fit check reads them too."""
     out = []
-    for path in exported_pages():
-        fm = front_matter(path)
+    for path in sorted((REPO_ROOT / "catalog").glob("**/README.md")):
+        fm = front_matter(path) or {}
+        if fm.get("type") != "use-case":
+            continue
         runs = list(((fm.get("placement") or {}).get("regional") or {}).get("runs") or [])
         if "decision" in runs:
             out.append((path.parent.name, runs))

@@ -7,6 +7,8 @@
 # generation names the OTel generation a block serves (null for a block that
 # applies to any generation, such as static LoRA); there is one block per slot
 # and generation. runtime and note render as one line under the fence.
+# A per_setup row with when_generations shows in the explorer only when one of
+# the named roles runs at the setup's tier at one of the named generations.
 
 per_slot:
   - id: llm-31b
@@ -377,6 +379,7 @@ per_setup:
     why: "strands-decider has no GPU memory share flag, so size the vLLM slots' `--gpu-memory-utilization` shares around Decision's weights (about 52 GB) plus its working memory and start Decision first, or give Decision its own MIG slice where the GPU supports it."
     when_batch: null
     when_roles: [decision]
+    when_generations: {decision: ["2.5"]}
     source: "https://github.com/strands-labs/strands-decider/tree/v0.4.0"
   - setup: regional-2x48
     setting: "Model build"
@@ -439,4 +442,5 @@ per_setup:
     why: "Decision slot only, for Decision 2.0 on vLLM: the Red Hat AI Inference build of vLLM needs it to serve the Gemma 4 MoE on ROCm."
     when_batch: null
     when_roles: [decision]
+    when_generations: {decision: ["2.0"]}
     source: "https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-350-ga-release-notes_release-notes"

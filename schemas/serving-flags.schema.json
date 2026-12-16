@@ -42,6 +42,18 @@
           "uniqueItems": true,
           "items": { "$ref": "serving-slot-variants.schema.json#/$defs/role" }
         },
+        "when_generations": {
+          "description": "The explorer shows the row only when one of these roles runs at the setup's tier at one of the named OTel generations.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "serving-slot-variants.schema.json#/$defs/role" },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "serving-slot-variants.schema.json#/$defs/generation" }
+          }
+        },
         "when_fp8_swap": {
           "description": "true: the explorer shows the row only when its fit rule swapped in an FP8 build for the use case and setup.",
           "const": true
