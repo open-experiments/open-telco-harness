@@ -213,7 +213,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
 | `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Answers a fixed label question. Decision 2.5 returns probabilities and a confidence, and is STOP below the confidence floor. Decision 2.0 returns log probabilities, and is STOP below the label-mass floor. Calibrate before any ACT ceiling |
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM as the agent, pinned by revision | Writes the action request and reports the verification result. Never launches jobs, and its own gate label is advisory |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM as the agent, pinned by revision | Writes the action request and reports the verification result. Never launches jobs, and its own gate label is advisory |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | The gate job sends it the stored evidence for each proposal. An abstain is STOP plus a notification, and its answer text is discarded |
 
 ## Sources and acceptance

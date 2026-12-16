@@ -285,10 +285,10 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT, or a smaller OTel LLM as the agent, pinned by revision | Calls tools only through the gateway, with the `gemma4` tool parser, and holds no backend credentials |
+| `llm` | OTel-2.5-LLM-30B, or a smaller OTel LLM as the agent, pinned by revision | Calls tools only through the gateway and holds no backend credentials. The 2.5 large LLM uses the `muse_glimmer` tool parser, which doesn't enforce a named or required `tool_choice`, so check each tool call against your schema |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Served as a tool behind the gateway, so its calls are authorized and audited like any other |
-| `embedding` | OTel-Embedding models, pinned by revision | Index only corpora with a filled usage-rights entry. A model change forces a full re-index |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Ranks passages from registered corpora only |
+| `embedding` | OTel-2.5-Embedding-740M, or a 1.x OTel Embedding model on far-edge CPU, pinned by revision | Index only corpora with a filled usage-rights entry. A model change forces a full re-index |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B on far-edge CPU, pinned by revision | Ranks passages from registered corpora only |
 
 ## Sources and acceptance
 

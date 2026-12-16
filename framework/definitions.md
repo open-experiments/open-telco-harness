@@ -49,8 +49,8 @@ Worked example:
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B LLM needs about 62.6 GB for bf16 weights | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 2 | The weights may change, so pin a revision before you deploy | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
+| 1 | The 2.5 large LLM needs about 59.6 GB for bf16 weights | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The weights may change, so pin a revision before you deploy | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Autonomy ceiling
 

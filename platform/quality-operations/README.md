@@ -157,11 +157,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | Watch groundedness on a sampled share of live answers |
-| `embedding` | OTel-Embedding models, pinned by revision | Watch groundedness; a drop after a reindex points at retrieval |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Watch groundedness alongside the embedding slot |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM, pinned by revision | Watch groundedness on a sampled share of live answers |
+| `embedding` | OTel-2.5-Embedding-740M, or a 1.x OTel Embedding model on far-edge CPU, pinned by revision | Watch groundedness; a drop after a reindex points at retrieval |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B on far-edge CPU, pinned by revision | Watch groundedness alongside the embedding slot |
 | `safety` | OTel-LLM-12B-Safety, pinned by revision | Watch the abstention rate in both directions |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Watch the gate label mix, false-ACT reports, and the human override rate |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Watch the gate label mix, false-ACT reports, and the human override rate |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Watch root-cause label distribution shift against your alarm taxonomy |
 
 ## Sources and acceptance

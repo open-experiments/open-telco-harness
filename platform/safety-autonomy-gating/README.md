@@ -149,9 +149,9 @@ NOTIFY works two ways. From the assist stage up, an agent may hold direct notify
 
 A written operating policy, such as who may change what, when, and with whose approval, counts only once it becomes an action class with a ceiling in the stage register. A policy stated only as prose in the agent's prompt doesn't count, because the agent can't enforce it on itself. Each proposed change names its action class, and the gate holds it to that class's ceiling.
 
-Orchestration and change control stay outside the model, so the policy holds even when the agent is wrong. The 31B model card says the model alone doesn't guarantee correct or safe tool execution ([31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following)).
+Orchestration and change control stay outside the model, so the policy holds even when the agent is wrong. The large LLM's card says to verify generated telecom content before operational, customer-facing, regulatory, safety, or network-configuration use ([OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B)).
 
-- Test change procedures on a stateful mock before the shadow stage, because the card reports no check against methods of procedure ([31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed)).
+- Test change procedures on a stateful mock before the shadow stage, because the card says its reported reward changes use training prompts and are not an independent benchmark ([OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B)).
 - Measure the share of changes proposed within policy and the approver override rate. The override rate ceiling below bounds the second.
 
 ### Promotion thresholds
@@ -195,7 +195,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 |---|---|---|
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Called with the card prompt on `/v1/completions`; only its abstain signal is read. May over-abstain or under-abstain, so measure correct abstention and answer quality on your own sets before use |
 | `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Labels LOOK, NOTIFY, REVIEW, ACT, or STOP with probabilities. Decision 2.5 is STOP below the confidence floor, and Decision 2.0 below the label-mass floor. Calibrate before any ACT ceiling |
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM as the agent, pinned by revision | Its cited evidence goes to the Safety check before any answer is shown. Its own gate label is advisory |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM as the agent, pinned by revision | Its cited evidence goes to the Safety check before any answer is shown. Its own gate label is advisory |
 
 ## Sources and acceptance
 
@@ -211,8 +211,8 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 6 | NeMo Guardrails runs on OpenShift AI and screens input and output with configurable rails | Red Hat guidance | [Deploy NeMo Guardrails on OpenShift AI](https://developers.redhat.com/articles/2026/09/09/deploy-nemo-guardrails-on-red-hat-openshift-ai) |
 | 7 | The MCP gateway screens tool requests and responses with NeMo guardrails | Red Hat guidance | [MCP gateway guardrails](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.5/html/secure_your_traffic/mcp-gateway-guardrails) |
 | 8 | An Automation Orchestrator workflow can call a REST service as a step and branch on the result | Red Hat guidance | [Automation Orchestrator REST API step](https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/develop-add_a_rest_api_step_to_a_workflow) |
-| 9 | Agentic use needs an external tool runtime, checked tool schemas, permission controls, audit logging, and human review, and the model alone doesn't guarantee correct or safe tool execution | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 10 | The card reports no check of the 31B against methods of procedure such as configuration changes and failovers | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
+| 9 | Verify generated telecom content from the large LLM before operational, customer-facing, regulatory, safety, or network-configuration use | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 10 | The large LLM card's reported reward changes use training prompts and are not an independent benchmark | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 11 | The Safety model refuses when retrieved context is missing, irrelevant, or insufficient, and may over-abstain or under-abstain depending on prompt format; its card gives a raw prompt with no chat template, a 1500-token training length, and the abstain sentence "I do not have enough information based on the provided context to answer your question." | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 12 | The OTel 2.5 Decision model is served with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 13 | strands-decider 0.4 answers each question with probabilities over its options and a confidence of (N × P − 1) / (N − 1), where N is the number of options and P the top probability, breaks ties by request order, and returns 422 for a refused request and 503 when busy | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
@@ -246,7 +246,7 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | A use case gains autonomy without evidence | Medium | Promote only through the stage register, with the promotion parameters met and the risk owner's sign-off |
 | Safety abstain rate on tool JSON evidence is an open offline evaluation point | High until you measure it | On the [offline replay](../evaluation-acceptance/README.md#acceptance-ladder), count how often Safety abstains on tool results that do support the proposal, per use case |
 | Safety false-pass on tool JSON is an open offline evaluation point, including abstains the model paraphrases instead of using one of the four phrases (a paraphrase reads as "evidence suffices") | High until you measure it | On the [offline replay](../evaluation-acceptance/README.md#acceptance-ladder), send tool results that do not support the proposal and count every output that is not an abstain; review paraphrases by hand |
-| 31B tool-calling accuracy on the operator's tool catalog is an open offline evaluation point | High until you measure it | On the [offline replay](../evaluation-acceptance/README.md#acceptance-ladder), run the trajectory suites on stateful mocks and score tool choice and typed arguments |
+| Large LLM tool-calling accuracy on the operator's tool catalog is an open offline evaluation point | High until you measure it | On the [offline replay](../evaluation-acceptance/README.md#acceptance-ladder), run the trajectory suites on stateful mocks and score tool choice and typed arguments |
 | Alarm, ticket, or tool text carries a prompt injection | Medium | Input and tool-response guardrails fail closed, the agent holds no write credentials, and the orchestrator runs the gate again |
 
 ## Used by and next steps

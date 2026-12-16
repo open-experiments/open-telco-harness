@@ -254,8 +254,8 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT, pinned by revision | Its triage notes and proposals enter traces and the audit record as evidence |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Its label probabilities are the gate decisions that show human oversight |
+| `llm` | OTel-2.5-LLM-30B, pinned by revision | Its triage notes and proposals enter traces and the audit record as evidence |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Its label probabilities are the gate decisions that show human oversight |
 | `safety` | OTel-LLM-8.3B-Safety or OTel-LLM-12B-Safety, pinned by revision | Its abstentions feed the abstention handling cost |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Its root-cause labels feed the share of incidents auto-triaged |
 

@@ -204,11 +204,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | The main LoRA target. Retrain adapters on every base revision |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Only quantized weights are published, so the model owner must confirm an adaptation path against the model card before training |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM, pinned by revision | The main LoRA target. Retrain every adapter built on the 2.0 base on the 2.5 base, and again on every base revision |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | The model owner must confirm an adaptation path against the model card before training. For Decision 2.0, only quantized weights are published |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Full fine-tune of the label head on your alarm taxonomy |
-| `embedding` | OTel-Embedding models from 22M to 8B, pinned by revision | A new or retrained embedding model forces a full re-index |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Fine-tune on operator question and passage pairs, then re-check scores at intake |
+| `embedding` | OTel-2.5-Embedding-740M, or a 1.x OTel Embedding model on far-edge CPU, pinned by revision | A new or retrained embedding model forces a full re-index |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B on far-edge CPU, pinned by revision | Fine-tune on operator question and passage pairs, then re-check scores at intake |
 
 ## Sources and acceptance
 

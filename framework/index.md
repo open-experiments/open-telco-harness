@@ -63,7 +63,7 @@ Autonomy gating takes two blueprints. PB-06 sets the gate described on the [deci
 |---|---|
 | Readiness is per use case, not per platform | Reuse platform answers (intake, serving, security), and answer evaluation, autonomy, and compliance again for each use case |
 | A question can have more than one owner | Name one accountable owner per question for each use case, even when two platform blueprints answer it |
-| Readiness expires when the model changes; the [OTel model cards](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) say weights may be updated over time | Pin revisions, and rerun questions 1 to 3 on every new OTel revision before you promote it |
+| Readiness expires when the model changes; the [OTel model cards](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) say weights may be updated over time | Pin revisions, and rerun questions 1 to 3 on every new OTel revision before you promote it |
 | Ten questions add work to a pilot | For a read-only pilot, answer questions 1, 2, 4, and 7 first, and the rest before the pilot acts |
 
 ## Used by

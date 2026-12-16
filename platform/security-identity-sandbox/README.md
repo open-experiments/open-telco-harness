@@ -199,7 +199,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | The agent's model; the agent reaches it only through the AI Gateway |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM, pinned by revision | The agent's model; the agent reaches it only through the AI Gateway |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Screens prompts and answers for abstention; it is not the tool-response screen, which runs at the MCP Gateway |
 | `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Decision 2.5: only the gate job calls it, through the authenticated gateway route. Decision 2.0: read labels through `/v1/chat/completions` with logprobs |
 

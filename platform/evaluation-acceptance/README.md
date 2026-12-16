@@ -198,12 +198,12 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.5-LLM-30B, OTel-2.0-LLM-31B-IT, or a smaller OTel LLM, pinned by revision | Groundedness, citation correctness, and trajectory checks on your scenarios. For the 2.5 large LLM, test the sampling setting. Re-run after every adapter retrain |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM, pinned by revision | Groundedness, citation correctness, and trajectory checks on your scenarios. For the 2.5 large LLM, test the sampling setting. Re-run after every adapter retrain |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Abstain recall on insufficient-context items and false abstention on sufficient-context items |
 | `decision` | OTel-2.5-Decison-26B-A4B on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | False-ACT rate and calibration error on your gate set, and the floor for its generation. Decision 2.5 must match its golden vectors at intake. The 2.0 card warns that its label probabilities may not be calibrated for your workload |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Per-class recall on your taxonomy. The card's TeleLogs result is a regression anchor only, not acceptance |
-| `embedding` | OTel-Embedding models from 22M to 8B, pinned by revision | Recall-at-k on operator questions. A swap forces a reindex and re-runs retrieval and abstention |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Must beat retriever-only. At intake, compare serving-engine scores against `sentence-transformers` scores, as [PB-04](../serving-routing-placement/README.md) describes |
+| `embedding` | OTel-2.5-Embedding-740M, or a 1.x OTel Embedding model on far-edge CPU, pinned by revision | Recall-at-k on operator questions. A swap forces a reindex and re-runs retrieval and abstention |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B on far-edge CPU, pinned by revision | Must beat retriever-only. At intake, compare serving-engine scores against `sentence-transformers` scores, as [PB-04](../serving-routing-placement/README.md) describes |
 
 ## Sources and acceptance
 

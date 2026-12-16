@@ -232,11 +232,11 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | Reads your corpora and follows your skills; train a LoRA adapter only on a measured gap |
-| `embedding` | OTel-Embedding models, pinned by revision | Indexes your corpora; a new embedding model forces a full re-index |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Ranks passages from your corpora; check its scores at intake |
+| `llm` | OTel-2.5-LLM-30B or a smaller OTel LLM, pinned by revision | Reads your corpora and follows your skills; train a LoRA adapter only on a measured gap |
+| `embedding` | OTel-2.5-Embedding-740M, or a 1.x OTel Embedding model on far-edge CPU, pinned by revision | Indexes your corpora; a new embedding model forces a full re-index |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B on far-edge CPU, pinned by revision | Ranks passages from your corpora; check its scores at intake |
 | `safety` | OTel-LLM-8.3B-Safety or OTel-LLM-12B-Safety, pinned by revision | Abstains when your corpus lacks the evidence |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Labels each action request; your policy ceiling caps the outcome |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Labels each action request; your policy ceiling caps the outcome |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Its head predicts eight classes from a synthetic dataset, so retrain it on your taxonomy |
 
 ## Sources and acceptance
