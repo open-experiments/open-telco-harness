@@ -30,7 +30,7 @@ card:
   audience: "Mobility and core signalling engineers"
   measures: ["Time to locate a failed step", "Explanations confirmed by engineers"]
   risk: "A wrong explanation sends engineers to the wrong node, so each one cites sources."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: signalling traces are collected at the regional site."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval over the procedures and the Safety check run here."}
@@ -58,10 +58,10 @@ This is a research item: the explanations need your own failure cases and evalua
 ## How it works
 
 1. The engineer names a trace reference and a time window for a failed handover or a registration after mobility.
-2. The 31B at the core calls the event rebuild tool. The tool runs in its own execution sandbox, where your trace collection entity (TCE) stores the records, and joins the source node, target node, and AMF records into one event.
+2. The large LLM at the core calls the event rebuild tool. The tool runs in its own execution sandbox, where your trace collection entity (TCE) stores the records, and joins the source node, target node, and AMF records into one event.
 3. The tool returns typed fields with handles in place of identifiers.
 4. Embedding and Reranker retrieve the procedure step.
-5. The 31B explains where the procedure broke, citing the event fields and the clause.
+5. The large LLM explains where the procedure broke, citing the event fields and the clause.
 6. Safety checks whether that evidence suffices. On an abstain, the engineer gets the quoted event fields without the explanation.
 
 ### Worked example: a handover that came too early
@@ -83,12 +83,12 @@ With cell traffic trace, the tool joins the two sides on the AMF identity record
 
 ### Model call
 
-Each question makes one 31B call per tool round plus the answer turn, one Embedding and one Reranker call per retrieval query, and one Safety call per explanation.
+Each question makes one large LLM call per tool round plus the answer turn, one Embedding and one Reranker call per retrieval query, and one Safety call per explanation.
 
 1. **Rebuild the event.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<mobility analysis skill>"},
                   {"role": "user", "content": "Why did the handover of the UE in trace tr-5120 fail at 09:21?"}],
      "tools": [{"type": "function", "function": {"name": "rebuild_mobility_event", "description": "Rebuild one mobility event as typed fields",
@@ -104,10 +104,10 @@ Each question makes one 31B call per tool round plus the answer turn, one Embedd
     {"role": "tool", "tool_call_id": "call-1", "content": "{\"ue\": \"ue-1\", \"source\": \"gnb-north-4/cell-41\", \"target\": \"gnb-north-7/cell-72\", \"depth\": \"maximum\", \"messages\": [{\"i\": 1, \"if\": \"Uu\", \"msg\": \"MeasurementReport\", \"rsrp_target_dbm\": -96}, {\"i\": 2, \"if\": \"Xn-C\", \"msg\": \"HANDOVER REQUEST ACKNOWLEDGE\"}, {\"i\": 3, \"if\": \"Uu\", \"msg\": \"RRCReconfiguration\", \"with_sync\": true}, {\"i\": 4, \"if\": \"Uu\", \"cell\": \"cell-41\", \"msg\": \"RRCReestablishmentRequest\", \"reestablishment_cause\": \"handoverFailure\"}, {\"i\": 5, \"if\": \"Xn-C\", \"msg\": \"HANDOVER REPORT\", \"report_type\": \"too-early\"}], \"capped\": false}"}
     ```
 
-2. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_procedures`.
+2. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_procedures`, with the query prefix; clauses are indexed with `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "input": ["re-establishment with cause handover failure in the source cell after handover command, too early handover"], "encoding_format": "float"}
+    {"model": "otel-embedding", "input": ["task: search result | query: re-establishment with cause handover failure in the source cell after handover command, too early handover"], "encoding_format": "float"}
     ```
 
     ```json
@@ -159,24 +159,28 @@ Each question makes one 31B call per tool round plus the answer turn, one Embedd
 
 ## What you need
 
-- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), and sandboxing ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Event tools: your own tested tool rebuilds each mobility event; the LLM explains its output and never reads raw traces
 - [ ] Integrations: read-only tools through the MCP gateway, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
 - [ ] Corpora: each specification set has a filled usage-rights entry in the corpus register, as [PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights) requires
-- [ ] Embedding revision: a new embedding checkpoint forces a full re-index, so record the revision with the index
+- [ ] Embedding revision: a new embedding checkpoint forces a full re-index ([procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)), so record the revision with the index
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 - [ ] Placement: the regional site runs Embedding, Reranker, and Safety in the [shared pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -211,12 +215,12 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Event rebuild | A tool that rebuilds each mobility event from your radio, core, and interface traces, because the card leaves 5G core and inter-NF signalling out of training | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Event rebuild | A tool that rebuilds each mobility event from your radio, core, and interface traces, because the card's tool training uses TM Forum, CAMARA, and 3GPP API tools, while your trace records follow your vendor's format | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Trace source | UE trace, or cell traffic trace on both the source and the target cells, at Maximum depth, with the volume measured in a lab | [3GPP TS 32.422](https://www.etsi.org/deliver/etsi_ts/132400_132499/132422/19.07.00_60/ts_132422v190700p.pdf) |
 | Join keys | A check that your vendor's trace records carry the UE association ids and times the rebuild needs, by rebuilding lab handovers against the engineer's ladder diagrams | [3GPP TS 32.423](https://www.etsi.org/deliver/etsi_ts/132400_132499/132423/19.06.00_60/ts_132423v190600p.pdf) |
-| Evaluation | A golden set of your own failure cases with causes your SMEs confirmed, because the card lists telecom QnA only where it was evaluated for the target task | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| Retrieval | The OTel Embedding and Reranker slots over your indexed specifications, because the 31B is the generation stage only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#not-a-retrieval-or-reranking-model) |
-| Language scope | Tests in every language your engineers read explanations in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Evaluation | A golden set of your own failure cases with causes your SMEs confirmed, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Retrieval | The OTel Embedding and Reranker slots over your indexed specifications, because the card pairs the large LLM with them for a RAG pipeline | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Language scope | Tests in every language your engineers read explanations in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -242,10 +246,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out 5G core control-plane and inter-NF signalling data | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The 31B suits telecom QnA only where it was separately evaluated for the target task | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 3 | In a RAG pipeline the 31B is the generation stage only; purpose-built embedding and reranker models do retrieval | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#not-a-retrieval-or-reranking-model) |
-| 4 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The large LLM is trained on telecom tool calls over TM Forum, CAMARA, and 3GPP APIs, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 3 | The card pairs the large LLM with the 2.5 Embedding and Reranker for an end-to-end telecom RAG pipeline | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 | 5 | The Safety model is trained to refuse when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | TS 23.502 specifies the procedures for the 5G System | project documentation | [3GPP TS 23.502](https://www.3gpp.org/DynaReport/23502.htm) |
 | 7 | TS 38.413 specifies the NG-RAN protocol NGAP, and TS 38.423 specifies the NG-RAN protocol XnAP | project documentation | [3GPP TS 38.413](https://www.3gpp.org/DynaReport/38413.htm), [3GPP TS 38.423](https://www.3gpp.org/DynaReport/38423.htm) |
@@ -261,7 +265,7 @@ Apply these steps in order; nothing goes live before the lab tests pass.
 1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), recording each revision.
 2. Set trace activation: UE trace, or cell traffic trace on both cells, at Maximum depth.
 3. Build the rebuild tool in the execution sandbox, and check rebuilt lab handovers against the engineer's ladder diagrams.
-4. Deploy the slots with the flags in What you need, run a tool-call smoke test, and score the golden set.
+4. Index the corpus as the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change) sets out, deploy the slots with the flags in What you need, run a tool-call smoke test and a fixed-input output check, and score the golden set.
 5. Run the promotion test: compare explanations with signalling trace analysis on the same failed handovers.
 
 | Check | PB-02 gate or parameter |
@@ -281,7 +285,7 @@ Apply these steps in order; nothing goes live before the lab tests pass.
 - The join keys depend on what your vendor's trace records carry.
 - Below Maximum depth the rebuild returns only re-establishment, release, and setup causes.
 - Handles with cell ids, times, and radio measurements form a location trail, so your data protection officer signs off before they reach a model.
-- The quality claims cover English only, so explanations in another language need their own evaluation.
+- The cards' evaluation covers English only, so explanations in another language need their own evaluation.
 
 ## Contribute
 

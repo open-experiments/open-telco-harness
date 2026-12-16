@@ -32,7 +32,7 @@ card:
   audience: "Network automation engineers, change approvers, and risk owners"
   measures: ["Defects caught before rollout", "Time to review a change"]
   risk: "A missed defect could reach the network, so a human code owner approves every merge."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: change review doesn't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety"], note: "Retrieval and the Safety check run here."}
@@ -89,12 +89,12 @@ The shared design (masking in `get_mop`, the dry-run tools, the sandbox, the evi
 
 ### Model call
 
-Each pull request makes one 31B call per tool round, one Embedding and one Reranker call per retrieval query, and one Safety call per finding, made by the gate job. No Decision call runs: the comment is NOTIFY by rule at the [decision gate](../../../architecture/decision-gate.md). Embedding, Reranker, and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the 31B in the core pool.
+Each pull request makes one large LLM call per tool round, one Embedding and one Reranker call per retrieval query, and one Safety call per finding, made by the gate job. No Decision call runs: the comment is NOTIFY by rule at the [decision gate](../../../architecture/decision-gate.md). Embedding, Reranker, and Safety run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM in the core pool.
 
 1. **Read the check results.** `llm`: `POST /v1/chat/completions` with `tools`; the evidence writer stores the typed result as `ev-318-02`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<pull-request review skill>"},
                   {"role": "user", "content": "Review pr-318 on net-automation at head 7c41e2a"}],
      "tools": [{"type": "function", "function": {"name": "get_check_results", "description": "Typed check outcomes for the head commit",
@@ -110,14 +110,14 @@ Each pull request makes one 31B call per tool round, one Embedding and one Reran
     {"role": "tool", "tool_call_id": "call-2", "content": "{\"truncated\": false, \"checks\": [{\"name\": \"ansible-lint\", \"conclusion\": \"failure\", \"annotations\": [{\"rule\": \"no-changed-when\", \"path\": \"playbooks/bgp_policy.yml\", \"line\": 41, \"level\": \"failure\"}]}, {\"name\": \"yanglint\", \"conclusion\": \"success\", \"annotations\": []}]}"}
     ```
 
-2. **Embed the query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`.
+2. **Embed the query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`, with the query prefix; passages are indexed with `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["playbook task changes BGP policy with no rollback task"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: playbook task changes BGP policy with no rollback task"]}
     ```
 
     ```json
-    {"object": "list", "data": [{"index": 0, "embedding": [0.0191, -0.0362, 0.0074]}]}
+    {"object": "list", "data": [{"index": 0, "embedding": [0.0191, -0.0362, "…"]}]}
     ```
 
 3. **Rerank the passages.** `reranker`: `POST /rerank`.
@@ -172,7 +172,7 @@ Each pull request makes one 31B call per tool round, one Embedding and one Reran
 
 | Part | Type | Runs on | What it does |
 |---|---|---|---|
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, and Safety; core for the 31B | Serves the four slots in the shared pools, each pinned by revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, and Safety; core for the large LLM | Serves the four slots in the shared pools, each pinned by revision |
 | Job templates in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Run the gate of record, the notification job, and the post-merge job, as on MOP validation |
 | Automation Orchestrator for Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Your Automation Orchestrator workflow takes over once you build and test its failure branch to end in STOP |
 | Execution sandbox in OpenShift sandboxed containers, with [`dryrun-sandbox`](../../../platform/integration/README.md#dryrun-sandbox) | Deploy | Regional or core | Runs YANG validation, NETCONF validate, and Ansible check mode away from the model |
@@ -188,23 +188,27 @@ Every other part, including `get_mop`, the evidence writer and evidence store, a
 
 ## What you need
 
-- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the four slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), and the sandbox ([PB-08](../../../platform/security-identity-sandbox/README.md))
 - [ ] Checks: `ansible-lint` and `yanglint` as required CI checks, and YANG validation, NETCONF validate, and Ansible check mode in the sandbox, outside the model
 - [ ] Integrations: the shared MCP servers `gitops-ro`, `dryrun-sandbox`, and `aap-action-intake`, under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md)
 - [ ] Approval: a human code owner approves each merge; the bot posts `COMMENT` only
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, and Safety, and the core pool runs the 31B
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, and Safety, and the core pool runs the large LLM
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -241,13 +245,13 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Gap | What you add | Source |
 |---|---|---|
 | Checks outside the model | Schema validation and dry runs as tools, because a NETCONF device validates a full configuration for syntax and semantic errors before it applies it | [RFC 6241 validate capability](https://www.rfc-editor.org/rfc/rfc6241#section-8.6) |
-| Procedure evaluation | A set of past changes your engineers reviewed, scored before the shadow stage, because the card reports no validation against methods of procedure | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| Vendor documents | Vendor command-line and NOS references in retrieval, because the card's training leaves them out | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Procedure evaluation | A set of past changes your engineers reviewed, scored before the shadow stage, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Vendor documents | Vendor command-line and NOS references in retrieval, with recall measured on your own questions, because the Embedding card publishes no retrieval results | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
 | Sandbox egress | An owner decision and a security review for the egress NETCONF validate and check mode need; until then they return `not_run`, and pull requests that change devices can't merge through this flow | [PB-08 Security, identity, and sandbox](https://github.com/open-experiments/open-telco-harness/blob/main/platform/security-identity-sandbox/README.md) |
 | Git host interfaces | How your Git host reaches CI and, on GitLab, which interfaces carry check results and post merge request notes | [GitLab merge trains](https://docs.gitlab.com/ci/pipelines/merge_trains/) |
 | Trusted resolver | How your Git host runs the device-set resolver from the protected branch with the CI identity, while the pull request's own code runs without it | [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) |
 | Intent packages | How a Porch package approval maps to the merge as approval of record; this entry covers Git pull requests only | [Porch documentation](https://porch.kpt.dev/) |
-| Language scope | Tests in every language your engineers write change notes in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your engineers write change notes in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -284,10 +288,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B lists network configuration assistance among its intended uses, and agentic use only where a larger system provides verified tools and validation | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 2 | The card reports no check of the 31B against methods of procedure; such use needs its own procedure-based evaluation | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#operational-procedure-mop-validation-not-performed) |
-| 3 | The 31B training leaves out vendor command-line and NOS documents | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 4 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The large LLM lists network operations assistance and telecom tool-use workflows among its intended uses, and its card says: "Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use." | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 2 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 3 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 4 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 5 | The Safety model was trained at a maximum sequence length of 1500 tokens and refuses when retrieved context is insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 6 | In check mode, Ansible makes no changes on remote systems and reports the changes it would make | project documentation | [Ansible check mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html) |
 | 7 | A NETCONF device with the validate capability checks a full configuration for syntax and semantic errors before applying it | project documentation | [RFC 6241 validate capability](https://www.rfc-editor.org/rfc/rfc6241#section-8.6) |
@@ -304,7 +308,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 Apply these steps in order, in the shadow stage first. No request ever gets an outcome higher than REVIEW.
 
-1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and deploy them in the shared pools.
+1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)) and deploy them in the shared pools, index the corpus as the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change) sets out, and run a fixed-input output check.
 2. Set the CI required checks and the merge-queue trigger, then branch protection with code-owner review of the most recent push and no bypass.
 3. Build `get_check_results`, the notification job, and the trusted resolver, and register `mop.pr_merge_run` as `write_high` for the CI identity.
 4. Have each owner load the parameters from Governance, then run PB-02 offline acceptance on past pull requests with SME-labelled defects.
@@ -325,10 +329,10 @@ Apply these steps in order, in the shadow stage first. No request ever gets an o
 
 - The entry never approves, merges, or applies a change; a human code owner approves every merge.
 - Its review cites the CI checks and dry runs; it doesn't replace them.
-- The card reports no validation against methods of procedure, so test the review on your own past pull requests first.
+- No evaluation results are published apart from the SFT card's GSM8K result, so test the review on your own past pull requests first.
 - Until your security review accepts the sandbox egress, NETCONF validate and check mode return `not_run`, so pull requests that change devices can't merge through this flow.
 - Safety trained at 1500 tokens, so a finding whose evidence doesn't fit is withheld and listed as not reviewed.
-- The quality claims cover English only, and the design maps GitHub interfaces; other Git hosts need their own mapping.
+- The cards' evaluation covers English only, and the design maps GitHub interfaces; other Git hosts need their own mapping.
 
 ## Contribute
 
