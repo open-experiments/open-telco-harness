@@ -43,7 +43,7 @@ Until you answer it, slots get sized by guesswork, and the gateway, the app, and
 
 | Decision | Options | Recommendation | Because |
 |---|---|---|---|
-| Pick a hardware class and precision for each slot | Full precision (bf16); FP8; W4A16 | bf16 for the large LLM at the core; FP8 for the large LLM at a regional site; W4A16 for the Decision slot | The 31B needs about 62.6 GB in bf16 ([model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT)), and the Decision model ships only as W4A16 ([model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)) |
+| Pick a hardware class and precision for each slot | Full precision (bf16); FP8; W4A16 | bf16 for the large LLM at the core; FP8 for the large LLM at a regional site; bf16 for Decision 2.5 on one GPU, and W4A16 for Decision 2.0 on the 48 GB setups | The 31B needs about 62.6 GB in bf16 ([model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT)); Decision 2.5 ships in bf16 at about 52 GB ([model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)), and Decision 2.0 ships only as W4A16 ([model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit)) |
 | Keep the front door, routing rules, and replica scheduling separate | One component does all three; three layers | Three layers: the front door decides access and tokens, your app's routing rules pick the slot, and the replica scheduler picks the pod | The front door has no content-aware routing, and the replica scheduler works inside one model's pool ([OpenShift AI release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes)) |
 | Pick a serving option for each tier | Replica scheduler; one KServe service per slot; one model per box | Replica scheduler for generative slots at the core; one KServe service per slot at a regional site; one model per box at the far edge | Each tier has different limits; see [Edge options and limits](#edge-options-and-limits) |
 | Set priority between interactive and batch traffic | One queue; priority bands | Priority bands, with interactive triage ahead of batch evaluation and data generation | Batch jobs on the same pool must never starve NOC traffic ([OpenShift AI release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/new-features-and-enhancements_relnotes)) |
@@ -63,7 +63,7 @@ flowchart LR
 ```
 
 1. The caller picks the tier: a far-edge box, the regional site, or the core. None of the routing layers below makes this choice.
-2. The front door checks the caller's API key against a subscription, applies that team's token limit, and routes on the `model` field in the request body.
+2. The front door checks the caller's API key against a subscription, applies that team's token limit, and routes on the `model` field in the request body. Decision 2.5 calls carry no `model` field, so they take their own path, `/v1/systemone`.
 3. The app's routing rules pick the slot from the request type and the tools it needs: a small LLM, the large LLM, or the abstain path. The [routing rules](#routing-rules) table below sets them out.
 4. For a generative slot at the core, the replica scheduler picks the pod by prefix-cache hits, KV cache use, and queue depth, and serves interactive traffic before batch.
 5. The chosen slot answers. The app records the route, the slot, and the model revision with the request.
@@ -72,26 +72,40 @@ flowchart LR
 
 | Layer | Decides | Signals | Product used |
 |---|---|---|---|
-| Front door | Who may call which model name, and how many tokens | API key mapped to a subscription, OIDC groups, the `model` field in the body, per-model token limits | Models-as-a-Service in Red Hat OpenShift AI (needs PostgreSQL) |
-| Routing rules | Which slot: small LLM, 31B, abstain path | Request type, tool set, caller override | Your app's routing rules |
+| Front door | Who may call which model name or path, and how many tokens or requests | API key mapped to a subscription, OIDC groups, the `model` field in the body, per-model token limits; the `/v1/systemone` path for Decision 2.5 | Models-as-a-Service in Red Hat OpenShift AI (needs PostgreSQL) |
+| Routing rules | Which slot: small LLM, large LLM, abstain path | Request type, tool set, caller override | Your app's routing rules |
 | Replica scheduling | Which pod of the chosen model's pool serves it | Prefix-cache hits, KV cache use, queue depth; priority bands set in an `InferenceObjective`; a weighted canary for a new revision | Distributed Inference with llm-d in Red Hat OpenShift AI, for generative slots at the core |
 
 None of these layers picks the tier. llm-d schedules within one cluster, so the caller, or multi-cluster DNS policy, picks far edge, regional, or core, as the [placement tiers](../../architecture/placement.md) page sets out.
+
+### Decision 2.5 behind the gateway
+
+Decision 2.5 runs on strands-decider, an upstream server with no authentication of its own, so the gateway fronts it.
+
+| Decision 2.5 control | Setting | Source |
+|---|---|---|
+| Route | A path rule on the gateway, an exact match on `/v1/systemone`, beside the front door's body-based routing; calls carry no `model` field | [Gateway API `HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/) |
+| Exposed paths | `/v1/systemone`, and `/health` for probes; never `/invocations`, which runs the same handler on another path | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| Authentication | An authentication policy, with API keys or OIDC, on that route | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| Limit | A request-count limit on that route. Token limits do not apply, because the server reports input and output token counts but no total | [Kuadrant token rate limiting](https://docs.kuadrant.io/1.5.x/kuadrant-operator/doc/overviews/token-rate-limiting/) |
+| Server bind | Bind to loopback inside its pod, with an authenticating sidecar in front; or all interfaces, with a network policy that admits only the gateway | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| Caller | The gate job only; it records the pinned revision with each decision | [Decision gate](../../architecture/decision-gate.md) |
+| Placement | The regional-96 and core setups run Decision 2.5; the regional-48 and regional-2x48 setups run Decision 2.0. Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. | [Decision 2.5 model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 
 ### Routing rules
 
 | Request type | Tools needed | Route |
 |---|---|---|
 | Question answered from retrieved passages, one topic | None | Small LLM at the regional pool, answering from the context it is given |
-| Summary or explanation of evidence already gathered | None | Small LLM, or the 31B if the answer needs long context |
-| Anything that calls a tool: a read, a notification, or an action request | One or more | 31B at the core |
-| Cross-system reasoning, or more than one tool family | One or more | 31B |
-| Explicit caller override, such as "explain in depth" | Any | 31B |
-| Output that writes an action request | `submit_action_request` | 31B |
+| Summary or explanation of evidence already gathered | None | Small LLM, or the large LLM if the answer needs long context |
+| Anything that calls a tool: a read, a notification, or an action request | One or more | large LLM at the core |
+| Cross-system reasoning, or more than one tool family | One or more | large LLM |
+| Explicit caller override, such as "explain in depth" | Any | large LLM |
+| Output that writes an action request | `submit_action_request` | large LLM |
 
-The app owns the table, the trace records the route, and a small-LLM failure or timeout falls back to the 31B.
-The small LLM makes no tool calls until a tool-calling evaluation passes; agent loops with tools run on the 31B.
-The 31B card says the model alone doesn't guarantee correct or safe tool execution ([31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following)), so general tool-use training is not readiness to operate your telecom tools; the tool-calling suite in [PB-02 Evaluation and acceptance](../evaluation-acceptance/README.md) still gates it.
+The app owns the table, the trace records the route, and a small-LLM failure or timeout falls back to the large LLM.
+The small LLM makes no tool calls until a tool-calling evaluation passes; agent loops with tools run on the large LLM.
+The 2.5 card says the large LLM was trained on telecom tool calls, but no tool-calling evaluation is published ([2.5 model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B)). The 31B card says the model alone doesn't guarantee correct or safe tool execution ([31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following)). With the Muse tool parser, a `tool_choice` of "required" or a named tool is not enforced. The tool-calling suite in [PB-02 Evaluation and acceptance](../evaluation-acceptance/README.md) still gates it.
 
 ### Sizing by hardware class
 
@@ -156,6 +170,18 @@ Closed-loop calls keep priority or reserved capacity in every shared pool, so an
 
 <!-- generated:pool-admission end -->
 
+### Re-index for the embedding change
+
+Embedding 2.5 vectors don't match 1.x vectors, so rebuild every vector index built with 1.x embeddings.
+
+| Step | What to do |
+|---|---|
+| 1 | Build the new index alongside the old one, from the same chunks, with the document prefix on each chunk. Run the batch embedding in the lowest admission band |
+| 2 | Keep the old index and the 1.x model serving queries meanwhile |
+| 3 | Run the recall check on both indexes with your held-out queries, sending the query prefix to the new model |
+| 4 | Switch the query side and the index together, because the query model must match the index |
+| 5 | Keep the old index until the new one passes the recall check, then delete it |
+
 ### Edge options and limits
 
 | Option | Tier | Limits | Source |
@@ -176,9 +202,22 @@ These failures are silent: the endpoint answers, but the output or the build is 
 | NVIDIA Ampere | No FP8 W8A8; use W8A16 or W4A16 instead | [vLLM quantization](https://docs.vllm.ai/en/stable/features/quantization/) |
 | Decision slot (Gemma 4 MoE) on ROCm with the Red Hat AI Inference build of vLLM 0.24 | Add `--moe-backend triton` | [Red Hat AI Inference release notes](https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-350-ga-release-notes_release-notes) |
 | Gemma 4 with image input on H100 or H200 with the Red Hat AI Inference build of vLLM 0.24 | Add `--attention-backend TRITON_ATTN` until your build's release notes list the fix, which a later 0.24 release ships; text-only serving avoids the issue | [Red Hat AI Inference release notes](https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-350-ga-release-notes_release-notes), [fix release notes](https://docs.redhat.com/en/documentation/red_hat_ai_inference/3.5/html/release_notes/rhaii-351-release-notes_release-notes) |
-| Decision slot engine | vLLM 0.26 or 0.30 on CUDA or ROCm | [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
-| Decision MoE kernels | Results are not bit-deterministic; expect small run-to-run variation on low-margin cases and keep thresholds clear of it | [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
-| Any 31B deployment | Ask the model to identify itself after deploy; it should answer as OTel 2.0, because HTTP 200 alone does not show the deployment is correct | [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
+| Decision slot engine, 2.0 | vLLM 0.26 or 0.30 on CUDA or ROCm | [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| Decision 2.0 MoE kernels | Results are not bit-deterministic; expect small run-to-run variation on low-margin cases and keep thresholds clear of it | [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| Any 2.0 LLM deployment | Ask the model to identify itself after deploy; it should answer as OTel 2.0, because HTTP 200 alone does not show the deployment is correct | [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
+| Any 2.5 large LLM deployment | The card makes no self-identification claim, so run a fixed-input output check after deploy | [2.5 model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| Decision 2.5 | Serve it with strands-decider, never plain vLLM. It runs on one GPU and cannot be split. Check it against the repository's golden vectors before traffic arrives | [Decision 2.5 model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B), [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| Large LLM 2.5 reasoning budget | Set the effort with a `Reasoning strength:` line in the system prompt (`low`, `medium`, `high`, or `xhigh`), and leave `max_tokens` room for the reasoning as well as the answer | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
+
+OTel 2.5 adds five more silent failures:
+
+| Silent failure | Check | Source |
+|---|---|---|
+| Plain vLLM loads Decision 2.5 as a text generator: its config names a Gemma 4 class vLLM knows, so it may return plausible labels that are not the trained readout | Serve it only with strands-decider, and compare answers with the golden vectors | [Decision 2.5 model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| A large LLM 2.5 request at high reasoning strength with a small `max_tokens` returns empty content and finish reason stop | Fail any answer with empty content, and give `max_tokens` room | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
+| vLLM turns malformed tool arguments in the conversation history into `{}` and only logs a warning | Parse each tool call's arguments as JSON before you add it to the history | [vLLM chat message renderer](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/renderers/chat_utils/chat_message.py) |
+| The score scale of the reranker changes: sigmoid values from 0 to 1 by default; unbounded raw scores when a request or config turns activation off | Check that scores fall between 0 and 1, and re-set score thresholds after any model or setting change | [vLLM activation code](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/pooler/activations.py) |
+| Embedding prefixes are added twice when a client moves to `/v2/embed` with `input_type` set and still sends its own prefixes | Send prefixes only on `/v1/embeddings`, and drop them when you set `input_type` | [vLLM embedding input processor](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/pooling/embed/io_processor.py) |
 
 ### Key flags per slot
 
@@ -228,7 +267,7 @@ Load adapters only at start, pinned by digest. Never enable runtime adapter load
 
 ### Slot contracts
 
-Every recipe's model calls follow these request and response contracts. The `2.0` and `1.x` labels name the OTel generation of each slot's checkpoint. Only the 31B LLM and Decision use 2.0 checkpoints; Safety, the small LLM, Embedding, and Reranker use 1.0 checkpoints, and Classification has no versioned collection, so its label is `1.x`.
+Every recipe's model calls follow these request and response contracts. The `2.5`, `2.0`, and `1.x` labels name the OTel generation of each slot's checkpoint. The large LLM, Decision, Embedding, and Reranker have 2.5 contracts; their 2.0 and 1.x contracts stay for tier fallback and mixed estates. Safety and the small LLM use 1.0 checkpoints, labelled `1.x` like Classification, which has no versioned collection.
 
 The endpoints and response fields follow vLLM's [OpenAI-compatible](https://docs.vllm.ai/en/latest/serving/online_serving/) and [pooling](https://docs.vllm.ai/en/latest/models/pooling_models/) server APIs. The prompt templates, the Decision and Safety fixed parameters, and the abstain phrases follow the model cards. Run each contract against your own serving stack before a recipe relies on it, as the slot contract gate in [Sources and acceptance](#sources-and-acceptance) sets out.
 
@@ -432,9 +471,9 @@ Each row names a use case where the option fits its traffic, and why.
 
 ### Worked example: alarm and root-cause triage
 
-Rising CRC errors and BFD flaps on router r2 open incident `inc-2041`, and `noc-triage-agent` starts triage at the regional site. That site runs single-node OpenShift with one large GPU and serves Classification for the root-cause label, Safety, Decision for the gate, Embedding and Reranker for local retrieval, and a small LLM for summaries from the context it is given. The triage agent calls tools, so it runs on the 31B at the core, behind the replica scheduler.
+Rising CRC errors and BFD flaps on router r2 open incident `inc-2041`, and `noc-triage-agent` starts triage at the regional site. That site runs single-node OpenShift with one large GPU and serves Classification for the root-cause label, Safety, Decision for the gate, Embedding and Reranker for local retrieval, and a small LLM for summaries from the context it is given. The triage agent calls tools, so it runs on the large LLM at the core, behind the replica scheduler.
 
-When the approver asks for a written explanation, the app sends it to the 31B as well. The front door gives the NOC triage team its own subscription and token limit, and the triage priority band ranks ahead of batch evaluation on the same pool. The [decision gate](../../architecture/decision-gate.md) page covers the gate itself.
+When the approver asks for a written explanation, the app sends it to the large LLM as well. The front door gives the NOC triage team its own subscription and token limit, and the triage priority band ranks ahead of batch evaluation on the same pool. The [decision gate](../../architecture/decision-gate.md) page covers the gate itself.
 
 - Config artifact: serving runtime config for each slot with its key flags and pinned revision
 - Config artifact: front-door subscription and token limit for each team, such as the NOC triage team
@@ -445,8 +484,8 @@ When the approver asks for a written explanation, the app sends it to the 31B as
 
 | Component role | Red Hat product used |
 |---|---|
-| Front door for API keys, subscriptions, token limits, and body-based model routing | Models-as-a-Service in Red Hat OpenShift AI |
-| Inference engine for every slot | Red Hat AI Inference (vLLM) |
+| Front door for API keys, subscriptions, token limits, and body-based model routing, plus a path route for Decision 2.5 | Models-as-a-Service in Red Hat OpenShift AI |
+| Inference engine for every slot except Decision 2.5, which runs on the upstream strands-decider server | Red Hat AI Inference (vLLM) |
 | Replica scheduling and priority bands for generative slots at the core | Distributed Inference with llm-d in Red Hat OpenShift AI |
 | Per-slot serving at regional sites and for pooling slots | KServe in Red Hat OpenShift AI |
 | Regional closed-loop platform | Single-node OpenShift with Red Hat OpenShift AI |
@@ -460,12 +499,12 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Slot | Candidate checkpoints | Notes |
 |---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT for explanations, and a 1B to 14B OTel LLM as the small LLM, pinned by revision | Serve the 31B text-only with the `gemma4` tool parser. Use an FP8 build at regional sites after it passes your acceptance suite |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | The card names vLLM 0.26 or 0.30 on CUDA or ROCm. The current Red Hat AI Inference release ships vLLM 0.24, so run the Decision slot under KServe on one of the card's versions, and test any other version on your acceptance suite first. Call `/v1/chat/completions` with log probabilities; the card's `/v1/systemone` endpoint needs a nightly build |
+| `llm` | OTel-2.5-LLM-30B or OTel-2.0-LLM-31B-IT as the large LLM, and a 1B to 14B OTel LLM as the small LLM, pinned by revision | Serve the 30B text-only with the `muse_glimmer` parsers, and the 31B with the `gemma4` tool parser. Use an FP8 build at regional sites after it passes your acceptance suite |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider behind the gateway, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. For Decision 2.0, the card names vLLM 0.26 or 0.30 on CUDA or ROCm. The current Red Hat AI Inference release ships vLLM 0.24, so run the Decision slot under KServe on one of the card's versions, and test any other version on your acceptance suite first. Call `/v1/chat/completions` with log probabilities; the card's `/v1/systemone` endpoint needs a nightly build |
 | `classification` | OTel-LLM-8.3B-Classification, pinned by revision | Serve with the pooling runner and `--convert classify` |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Generative; size at about 2 bytes per parameter in bf16 |
-| `embedding` | OTel-Embedding models from 22M to 8B, pinned by revision | Models up to 335M, and Embedding 0.6B, run on CPU. Changing the model forces a full re-index of every vector store built with it |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | These are Qwen3 LLM fine-tunes with a one-label head, not Qwen3-Reranker. Compare their vLLM `/rerank` scores against `sentence-transformers` scores on held-out pairs before use |
+| `embedding` | OTel-2.5-Embedding-740M on GPU; OTel-Embedding models from 22M to 8B, and on far-edge CPU; pinned by revision | 1.x models up to 335M, and Embedding 0.6B, run on CPU. Changing the model forces a full re-index of every vector store built with it, as [Re-index for the embedding change](#re-index-for-the-embedding-change) sets out |
+| `reranker` | OTel-2.5-Reranker-1B, or OTel-Reranker-0.6B or 4B, which stay on far-edge CPU; pinned by revision | The 2.5 reranker needs `--trust-remote-code` and its score template. The 1.x rerankers are Qwen3 LLM fine-tunes with a one-label head, not Qwen3-Reranker. Compare their vLLM `/rerank` scores against `sentence-transformers` scores on held-out pairs before use |
 
 ## Sources and acceptance
 
@@ -518,22 +557,25 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 43 | The Decision prompt template and fixed parameters, and the Safety prompt template and abstain phrases, come from the model cards | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit), [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety), [OTel-LLM-8.3B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety) |
 | 44 | The OTel 2.5 large LLM ships in bf16 at about 59.6 GB, its card serves it on vLLM with the `muse_glimmer` tool and reasoning parsers across two 80 GB GPUs, and its weights may be updated over time, so pin a revision | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 45 | The OTel 2.5 SFT checkpoint is the other 2.5 large-LLM checkpoint, and its card says to pin a revision for reproducible deployment | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
-| 46 | vLLM's Muse Glimmer recipe serves the base model with `muse_glimmer` as both the tool-call parser and the reasoning parser | project documentation | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
+| 46 | vLLM's Muse Glimmer recipe serves the base model with `muse_glimmer` as both the tool-call parser and the reasoning parser, sets effort with a `Reasoning strength:` line, and warns that a tight `max_tokens` can return empty content | project documentation | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
 | 47 | The Muse Glimmer tool parser treats `self` and `user` as non-tool recipients, and the Muse parser it builds on does not enforce a `tool_choice` of required or a named tool | project documentation | [vLLM Muse Glimmer tool parser](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_glimmer_tool_parser.py), [vLLM Muse tool parser](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_tool_parser.py) |
-| 48 | The OTel 2.5 Decision model ships in bf16, about 52 GB of weights in its repository, and its card serves it with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 48 | The OTel 2.5 Decision model ships in bf16, about 52 GB of weights in its repository, with golden vectors, and its card serves it with `strands-decider serve`, not vLLM | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | 49 | strands-decider 0.4 binds to 127.0.0.1 by default with no authentication, serves `/v1/systemone`, `/health`, and `/invocations` on one device, takes `--revision`, `--model-name`, `--max-concurrency`, and `--queue-timeout` (60 seconds by default, then a 503), and reports input and output token counts but no total | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
 | 50 | The OTel 2.5 embedding model runs on vLLM 0.32 or later with `--runner pooling`, in bf16 on a GPU | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
 | 51 | vLLM's `/v1/embeddings` adds no task prefixes; only `/v2/embed` adds them, when a request sets `input_type` | project documentation | [vLLM embedding input processor](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/pooling/embed/io_processor.py) |
 | 52 | The OTel 2.5 reranker loads its model code from the repository with `--trust-remote-code` and uses the Nemotron rerank score template | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 | 53 | vLLM applies a sigmoid to a one-label classification output unless the request turns activation off, so rerank scores fall between 0 and 1 by default | project documentation | [vLLM pooler activations](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/pooler/activations.py) |
 | 54 | An FP8 block build of the base Muse Glimmer 30B, used here to size the operator-made FP8 build of the OTel 2.5 large LLM, is 32.78 GB; it is not an OTel checkpoint | project documentation | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B), [Muse-Glimmer-30B-FP8-block model card](https://huggingface.co/RedHatAI/Muse-Glimmer-30B-FP8-block) |
+| 55 | An `HTTPRoute` matches requests on path, headers, query parameters, and method, and sends them to a backend | project documentation | [Gateway API `HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/) |
+| 56 | A token rate limit reads `usage.total_tokens` from the response body | project documentation | [Kuadrant token rate limiting](https://docs.kuadrant.io/1.5.x/kuadrant-operator/doc/overviews/token-rate-limiting/) |
+| 57 | vLLM turns malformed tool-call arguments in the conversation history into an empty object and logs a warning | project documentation | [vLLM chat message renderer](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/renderers/chat_utils/chat_message.py) |
 
-- Gate: after every deploy, ask each generative slot to identify itself, and fail the rollout if the answer is wrong or empty.
+- Gate: after every deploy, ask each 2.0 generative slot to identify itself, run a fixed-input output check on each 2.5 slot, with the golden vectors for Decision 2.5, and fail the rollout on a wrong or empty answer.
 - Gate: on MI350-class GPUs, confirm the pod sets `VLLM_ROCM_USE_AITER=0` and that a fixed prompt returns well-formed text before traffic arrives.
 - Gate: every quantized build passes your operator acceptance suite ([PB-02](../evaluation-acceptance/README.md)) before you place it at a regional site.
 - Gate: reranker scores from the serving engine match `sentence-transformers` scores on your held-out pairs before the reranker serves retrieval.
 - Gate: the deployed revision of every slot matches the revision record in the model registry.
-- Gate: before a recipe relies on a slot contract, run it against your own serving stack: the server accepts the request and returns the listed response fields, Decision answers with one of the option letters, and each Safety abstention starts with a listed phrase.
+- Gate: before a recipe relies on a slot contract, run it against your own serving stack: the server accepts the request and returns the listed response fields, Decision 2.0 answers with one of the option letters, Decision 2.5 returns a probability for every option, and each Safety abstention starts with a listed phrase.
 
 ## Operating model
 
@@ -555,6 +597,8 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | One component takes on access, routing, and replica scheduling | Medium | Keep the three layers in separate components with separate owners, as in the routing layers table |
 | A far-edge box runs one model, so a second slot has nowhere to go | High | Plan one model per far-edge box, and use single-node OpenShift where a site needs several slots |
 | A slot contract differs from what your serving stack accepts or returns | Medium | Run the slot contract gate on your serving stack before a recipe relies on that contract |
+| The Decision 2.5 server is reached without the gateway | Medium | Bind it to loopback behind an authenticating sidecar, or admit only the gateway with a network policy |
+| A 1.x vector index is queried with 2.5 embeddings | Medium | Follow the re-index procedure: switch the query side and the index together |
 | A CPU-only far-edge site has no Classification or Decision build that fits | High | Place those slots at the regional site until a CPU-sized or CPU-loadable build exists, and gate any such build on your acceptance suite |
 
 ## Used by and next steps

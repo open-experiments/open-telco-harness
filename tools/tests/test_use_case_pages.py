@@ -410,7 +410,8 @@ def decision_engine_prerequisite() -> str:
     """The serving page prerequisite cell for the Decision slot engine."""
     table = table_with_header(SERVING, "Reference design", ["Prerequisite", "Source"])
     col = table[0].index("Prerequisite")
-    return next(row[col] for row in table[1:] if row[0] == "Decision slot engine")
+    # "Decision slot engine, 2.0": the vLLM engine row for Decision 2.0 (2.5 runs on strands-decider).
+    return next(row[col] for row in table[1:] if row[0].startswith("Decision slot engine"))
 
 
 def gate_rule_sentences() -> list[str]:

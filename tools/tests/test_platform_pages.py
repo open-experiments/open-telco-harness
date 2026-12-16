@@ -252,11 +252,105 @@ def test_serving_routing_rules_table():
     table = table_with_header(SERVING, "Reference design", ["Request type", "Tools needed", "Route"])
     assert len(table) - 1 >= 6
     for row in table[1:]:
+        assert "31B" not in " ".join(row), row
         if row[1] not in ("None", "Any"):
-            assert "31B" in row[2] and "small" not in row[2].lower(), row
+            assert "large LLM" in row[2] and "small" not in row[2].lower(), row
     text = section_text(SERVING, "Reference design")
     assert "makes no tool calls until a tool-calling evaluation passes" in text
-    assert "falls back to the 31B" in text
+    assert "falls back to the large LLM" in text
+    flat = re.sub(r"\s+", " ", text)
+    # The 2.5 card's tool-calling basis, and the Muse parser caveat.
+    assert "no tool-calling evaluation is published" in flat
+    assert re.search(r"`tool_choice`[^.]*required[^.]*named tool[^.]*not enforced", flat)
+
+
+def _hand_written(path: Path) -> str:
+    """Page body with every generated block removed."""
+    return re.sub(r"<!-- generated:([\w-]+) start -->.*?<!-- generated:\1 end -->", "",
+                  body(path), flags=re.S)
+
+
+SERVING_DECISION_REASON = "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it."
+
+
+def test_serving_decision_25_behind_the_gateway():
+    table = table_with_header(SERVING, "Reference design", ["Decision 2.5 control", "Setting"])
+    text = re.sub(r"\s+", " ", _table_text(table[1:]))
+    for want in ("`/v1/systemone`", "`/health`", "`/invocations`", "authentication",
+                 "request-count limit", "loopback", "sidecar", "network policy", "no `model` field"):
+        assert want in text, want
+    assert re.search(r"[Tt]oken limits do not apply", text)
+    assert re.search(r"never `/invocations`|not `/invocations`", text)
+    front = table_with_header(SERVING, "Reference design", ["Layer", "Decides"])[1]
+    assert "/v1/systemone" in " ".join(front), front
+    steps = " ".join(_ordered_steps(reference_design_text(SERVING)))
+    assert "/v1/systemone" in steps
+
+
+def test_serving_reindex_procedure():
+    text = section_text(SERVING, "Reference design")
+    assert text.count("### Re-index for the embedding change") == 1
+    part = text.split("### Re-index for the embedding change", 1)[1].split("\n### ", 1)[0]
+    flat = re.sub(r"\s+", " ", part).lower()
+    for want in ("alongside", "same chunks", "document prefix", "recall check", "query side",
+                 "together", "keep the old index", "delete", "lowest admission band"):
+        assert want in flat, want
+
+
+SILENT_FAILURES = (
+    ("plain vLLM", "Decision 2.5"),
+    ("`max_tokens`", "empty"),
+    ("`{}`", "tool arguments"),
+    ("score scale", "reranker"),
+    ("prefixes", "`/v2/embed`"),
+)
+
+
+def test_serving_25_silent_failures():
+    table = table_with_header(SERVING, "Reference design", ["Silent failure", "Check"])
+    rows = [" | ".join(r) for r in table[1:]]
+    for a, b in SILENT_FAILURES:
+        hits = [r for r in rows if a.lower() in r.lower() and b.lower() in r.lower()]
+        assert len(hits) == 1, (a, b, hits)
+    assert "input_type" in " ".join(r for r in rows if "/v2/embed" in r)
+
+
+def test_serving_25_hardware_prerequisites():
+    table = table_with_header(SERVING, "Reference design", ["Prerequisite", "Source"])
+    text = _table_text(table[1:])
+    for want in ("never plain vLLM", "golden vectors", "one GPU", "Reasoning strength"):
+        assert want in text, want
+    assert "answer as OTel 2.0" not in text or "2.0 LLM" in text
+
+
+def test_serving_slot_contracts_intro():
+    text = _hand_written(SERVING)
+    assert "Only the 31B LLM and Decision use 2.0" not in text
+    intro = section_text(SERVING, "Reference design").split("### Slot contracts", 1)[1]
+    intro = re.sub(r"\s+", " ", intro.split("<!-- generated:slot-contracts start -->", 1)[0])
+    assert "2.5 contracts" in intro
+    for slot in ("large LLM", "Decision", "Embedding", "Reranker"):
+        assert slot in intro, slot
+    assert "tier fallback" in intro
+
+
+def test_serving_tier_fallback_in_hand_written_text():
+    text = re.sub(r"\s+", " ", _hand_written(SERVING))
+    assert SERVING_DECISION_REASON in text
+    for want in ("regional-96", "regional-48", "regional-2x48"):
+        assert want in text, want
+    assert not re.search(r"regional-80|80 GB regional|48/96 GB|48 and 96 GB", body(SERVING))
+
+
+def test_serving_new_sources_once():
+    table = tables(sections(body(SERVING)).get("Sources and acceptance", []))[0]
+    src = table[0].index("Source")
+    cited = re.findall(r"\]\((https?://[^)]+)\)", "\n".join(r[src] for r in table[1:]))
+    for url in ("https://gateway-api.sigs.k8s.io/reference/api-types/httproute/",
+                "https://docs.kuadrant.io/1.5.x/kuadrant-operator/doc/overviews/token-rate-limiting/",
+                "https://github.com/strands-labs/strands-decider/tree/v0.4.0",
+                "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/renderers/chat_utils/chat_message.py"):
+        assert cited.count(url) == 1, (url, cited.count(url))
 
 
 def test_serving_shared_pools_prose():

@@ -127,8 +127,9 @@ def test_render_intro_caller_language():
 
 def test_render_intro_explains_labels():
     text = intro()
-    assert "`2.0` and `1.x` labels name the OTel generation" in text
-    for slot in ("31B LLM", "Decision", "Safety", "small LLM", "Embedding", "Reranker", "Classification"):
+    assert "`2.5`, `2.0`, and `1.x` labels name the OTel generation" in text
+    assert "2.5 contracts" in text and "tier fallback" in text
+    for slot in ("large LLM", "Decision", "Safety", "small LLM", "Embedding", "Reranker", "Classification"):
         assert slot in text, slot
 
 
