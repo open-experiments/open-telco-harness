@@ -72,6 +72,6 @@ Wireshark
 Uu
 traceroute
 distinguishers?
-Nemotron
+[Nn]emotron
 logits
 pooler
