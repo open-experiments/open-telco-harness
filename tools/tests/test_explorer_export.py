@@ -85,19 +85,44 @@ def placed(uc_id, tier):
     raise AssertionError(f"no flagship {uc_id}")
 
 
-def unswapped_weights(roles):
-    """Weights of the starting variant per role: smallest published GPU build, fit_reference for llm-small."""
-    out = []
-    for role in roles:
-        if role == "llm-small":
-            v = next(v for v in VARIANTS if v.get("fit_reference"))
-        else:
-            v = min(
-                (v for v in VARIANTS if v["role"] == role and v["gpu"] and v["source"] == "published"),
-                key=lambda v: v["weights_gb"],
-            )
-        out.append((role, v["weights_gb"]))
-    return out
+def page_generations(uc_id):
+    """The page's declared OTel generation per role (slot_generations), read from front matter."""
+    for path in exported_pages():
+        fm = front_matter(path)
+        if fm["id"] == uc_id:
+            return dict(fm.get("slot_generations") or {})
+    raise AssertionError(f"no page {uc_id}")
+
+
+def wanted(role, setup, gens):
+    """(generation, fallback): the page's generation, unless the setup's fallback names the role."""
+    gen = (gens or {}).get(role)
+    fb = (setup or {}).get("generation_fallback", {}) if setup else {}
+    fb = (fb or {}).get(role)
+    if gen is not None and fb is not None and fb != gen:
+        return fb, True
+    return gen, False
+
+
+def start_build(role, gen=None, cpu=False):
+    """Starting build per role from the data: the smallest published build of the wanted
+    generation (CPU build first on a CPU setup; the small LLM's fit_reference build when
+    it has that generation). gen None keeps the old rule: any generation."""
+    pool = [v for v in VARIANTS if v["role"] == role and (gen is None or v["generation"] == gen)]
+    if cpu:
+        cpu_builds = [v for v in pool if not v["gpu"] and v["source"] == "published"]
+        if cpu_builds:
+            return min(cpu_builds, key=lambda v: v["weights_gb"])
+    if role == "llm-small":
+        refs = [v for v in pool if v.get("fit_reference")]
+        if refs:
+            return refs[0]
+    return min((v for v in pool if v["gpu"] and v["source"] == "published"), key=lambda v: v["weights_gb"])
+
+
+def unswapped_weights(roles, setup=None, gens=None):
+    """Weights of the starting build per role, at the generation the page and setup want."""
+    return [(role, start_build(role, wanted(role, setup, gens)[0])["weights_gb"]) for role in roles]
 
 
 # --- pure functions ---------------------------------------------------------
@@ -303,6 +328,12 @@ def test_tier_cards(data):
             assert card["used"] == bool(runs)
             assert card["matches_setup"] == (card["tier"] == setup["tier"])
             assert [s["role"] for s in card["slots"]] == runs
+            rows = state["variants"] if card["tier"] == setup["tier"] else state["other_tier_variants"]
+            by_role = {v["role"]: v for v in rows if v["tier"] == card["tier"]}
+            for slot in card["slots"]:
+                assert slot["checkpoint"] == by_role[slot["role"]]["checkpoint"]
+                assert slot["generation"] == by_role[slot["role"]]["generation"]
+                assert slot["fallback"] == by_role[slot["role"]]["fallback"]
 
 
 def test_small_llm_uses_fit_reference(data):
@@ -410,7 +441,11 @@ def test_every_placed_slot_has_a_model_row(data):
         for v in others:
             assert v["tier"] != setup["tier"]
             assert v["operator_made"] is False
-            assert v["variant_id"] == ex._start_variant(v["role"], VARIANTS)["id"]
+            # Other tiers run the page's declared generation; the setup's fallback is for its own tier.
+            gen = page_generations(uc["id"]).get(v["role"])
+            assert v["variant_id"] == start_build(v["role"], gen)["id"], (uc["id"], v["role"])
+            assert v["generation"] == VARIANT_BY_ID[v["variant_id"]]["generation"]
+            assert v["fallback"] is False
         got = sorted((v["tier"], v["role"]) for v in state["variants"] + others)
         want = sorted((tier, role) for tier in TIERS for role in placed(uc["id"], tier))
         assert got == want, (uc["id"], setup["id"])
@@ -435,7 +470,7 @@ def test_fp8_swap_only_when_needed(data):
         acc = setup["accelerators"]
         roles = placed(uc["id"], "regional")
         start = ex.pack(
-            unswapped_weights(roles),
+            unswapped_weights(roles, setup, page_generations(uc["id"])),
             acc["count_per_node"],
             acc["memory_per_gpu_gb"],
             fill_pct=BANDS["fits_max_pct"],
@@ -459,19 +494,202 @@ def test_fp8_swap_only_when_needed(data):
                             )
 
 
-def test_regional_96_fits_without_the_large_llm(data):
-    """Data sanity check: a 96 GB GPU holds every regional map that leaves the 31B at the core.
+# Target generations once the catalog runs OTel 2.5 where it is published.
+TARGET_GENERATIONS = {
+    "llm-large": "2.5",
+    "decision": "2.5",
+    "embedding": "2.5",
+    "reranker": "2.5",
+    "safety": "1.x",
+    "classification": "1.x",
+    "llm-small": "1.x",
+}
+LARGE_LLM_ON_REGIONAL = "alarm-triage-adaptation"
 
-    A map with four or more mid-size slots (Classification beside Safety and Decision)
-    may need an FP8 build to reach the fits band; only the 31B may stay out of it.
+
+def regional_decision_pages():
+    """(slug, regional roles) for every page that runs Decision at the regional tier."""
+    out = []
+    for path in exported_pages():
+        fm = front_matter(path)
+        runs = list(((fm.get("placement") or {}).get("regional") or {}).get("runs") or [])
+        if "decision" in runs:
+            out.append((path.parent.name, runs))
+    return sorted(out)
+
+
+def test_regional_96_holds_decision_2_5():
+    """regional-96 runs Decision 2.5 for every regional Decision page.
+
+    Each page's regional roles run at their target generations. Every page fits or is
+    tight, except alarm triage, which also puts the large LLM on the regional GPU: it is
+    over with Decision 2.5 and fits or is tight once Decision stays on 2.0.
     """
-    checked = 0
-    for uc, setup, batch, state in regional_states(data):
-        if setup["id"] == "regional-96" and "llm-large" not in placed(uc["id"], "regional"):
-            checked += 1
-            assert not any(v["operator_made"] and v["role"] == "llm-large" for v in state["variants"]), uc["id"]
-            assert all(f["band"] == "fits" for f in state["fit"]), uc["id"]
-    assert checked
+    pages = regional_decision_pages()
+    assert len(pages) == 10, [p for p, _ in pages]
+    setup = SETUP_BY_ID["regional-96"]
+    assert not setup.get("generation_fallback"), "regional-96 runs every slot's newest model"
+    slugs = [p for p, _ in pages]
+    assert LARGE_LLM_ON_REGIONAL in slugs
+    for slug, roles in pages:
+        gens = {r: TARGET_GENERATIONS[r] for r in roles}
+        chosen, fit = ex.choose_variants(roles, setup, VARIANTS, BANDS, gens)
+        by_role = {v["role"]: v for v in chosen}
+        assert by_role["decision"]["generation"] == "2.5", slug
+        weights = {r: by_role[r]["weights_gb"] for r in roles}
+        band = ex.worst_band(fit)
+        if slug == LARGE_LLM_ON_REGIONAL:
+            assert "llm-large" in roles
+            assert band == "too-tight", (slug, weights)
+            chosen20, fit20 = ex.choose_variants(roles, setup, VARIANTS, BANDS, {**gens, "decision": "2.0"})
+            assert {v["role"]: v for v in chosen20}["decision"]["generation"] == "2.0"
+            assert ex.worst_band(fit20) in ("fits", "tight"), (slug, fit20)
+        else:
+            assert "llm-large" not in roles, slug
+            assert band in ("fits", "tight"), (slug, weights, fit)
+
+
+def test_decision_build_per_setup():
+    # Decision 2.5 on regional-96; the 48 GB setups fall back to Decision 2.0.
+    gens = {"decision": "2.5", "safety": "1.x"}
+    expected = {
+        "regional-96": ("2.5", False),
+        "regional-48": ("2.0", True),
+        "regional-2x48": ("2.0", True),
+        "core-nvidia": ("2.5", False),
+        "core-amd": ("2.5", False),
+    }
+    for setup_id, (gen, fallback) in expected.items():
+        setup = SETUP_BY_ID[setup_id]
+        chosen, _ = ex.choose_variants(["decision", "safety"], setup, VARIANTS, BANDS, gens)
+        decision = chosen[0]
+        assert decision["id"] == start_build("decision", gen)["id"], setup_id
+        assert decision["generation"] == gen
+        assert ex.wanted_generation("decision", setup, gens) == (gen, fallback), setup_id
+        rows = ex._variant_rows(chosen, setup["tier"], setup, gens)
+        assert rows[0]["generation"] == gen and rows[0]["fallback"] is fallback, setup_id
+        assert rows[0]["checkpoint"] == decision["checkpoint"]
+    assert start_build("decision", "2.5")["id"] == "decision-26b-a4b-bf16"
+    assert start_build("decision", "2.0")["id"] == "decision-26b-a4b-w4a16"
+
+
+def test_cpu_setup_falls_back_for_pooling_slots():
+    setup = SETUP_BY_ID[CPU_SETUP]
+    gens = {"embedding": "2.5", "reranker": "2.5"}
+    chosen, fit = ex.choose_variants(["embedding", "reranker"], setup, VARIANTS, BANDS, gens)
+    assert fit == []
+    for v in chosen:
+        assert v["generation"] == "1.x", v["id"]
+        assert ex.wanted_generation(v["role"], setup, gens) == ("1.x", True)
+    assert chosen[0]["id"] == start_build("embedding", "1.x", cpu=True)["id"]
+
+
+def test_page_without_a_generation_keeps_the_smallest_build():
+    setup = SETUP_BY_ID["regional-96"]
+    for role in ("embedding", "reranker", "decision", "safety"):
+        chosen, _ = ex.choose_variants([role], setup, VARIANTS, BANDS, {})
+        assert chosen[0]["id"] == start_build(role)["id"], role
+        assert ex.wanted_generation(role, setup, {}) == (None, False)
+
+
+def test_fp8_swap_stays_in_the_generation():
+    # The 2.0 large LLM swaps to the 31B FP8 build, never the 30B one, and back.
+    setup = SETUP_BY_ID["regional-96"]
+    roles = ["llm-large", "decision", "safety"]
+    for gen in ("2.0", "2.5"):
+        gens = {"llm-large": gen, "decision": "2.0", "safety": "1.x"}
+        chosen, _ = ex.choose_variants(roles, setup, VARIANTS, BANDS, gens)
+        llm = chosen[0]
+        assert llm["generation"] == gen, (gen, llm["id"])
+        if llm["source"] == "operator-made":
+            fp8 = [v for v in VARIANTS if v["role"] == "llm-large" and v["precision"] == "fp8" and v["generation"] == gen]
+            assert llm["id"] == fp8[0]["id"]
+
+
+def test_missing_generation_build_stops_the_run():
+    with pytest.raises(SystemExit, match="safety"):
+        ex.choose_variants(["safety"], SETUP_BY_ID["regional-96"], VARIANTS, BANDS, {"safety": "2.5"})
+
+
+def test_states_follow_declared_generations(data):
+    # Every state's builds come from the page's declared generation, or the setup's fallback.
+    for uc, setup, batch, state in all_states(data):
+        gens = page_generations(uc["id"])
+        for v in state["variants"]:
+            gen, fallback = wanted(v["role"], setup, gens)
+            src = VARIANT_BY_ID[v["variant_id"]]
+            assert v["generation"] == src["generation"]
+            if gen is not None:
+                assert src["generation"] == gen, (uc["id"], setup["id"], v["role"])
+            assert v["fallback"] is fallback, (uc["id"], setup["id"], v["role"])
+
+
+def _state_for(slug, setup_id, gens, batch="yes"):
+    serving = ex._serving_data(REPO_ROOT)
+    for path in exported_pages():
+        if path.parent.name == slug:
+            fm = front_matter(path)
+            placement = {"regional": fm["placement"].get("regional") or {}}
+            return ex._state(fm["id"], placement, SETUP_BY_ID[setup_id], batch, serving, gens)
+    raise AssertionError(slug)
+
+
+def test_second_gpu_note_only_when_decision_2_5_is_over():
+    roles = dict(regional_decision_pages())[LARGE_LLM_ON_REGIONAL]
+    targets = {r: TARGET_GENERATIONS[r] for r in roles}
+    assert _state_for(LARGE_LLM_ON_REGIONAL, "regional-96", targets)["second_gpu_note"] is True
+    assert _state_for(LARGE_LLM_ON_REGIONAL, "regional-96", {**targets, "decision": "2.0"})["second_gpu_note"] is False
+    assert _state_for(LARGE_LLM_ON_REGIONAL, "regional-48", targets)["second_gpu_note"] is False
+    other_roles = dict(regional_decision_pages())["ran-energy-saving"]
+    other = {r: TARGET_GENERATIONS[r] for r in other_roles}
+    assert _state_for("ran-energy-saving", "regional-96", other)["second_gpu_note"] is False
+
+
+def test_second_gpu_note_in_every_state(data):
+    for uc, setup, batch, state in all_states(data):
+        assert isinstance(state["second_gpu_note"], bool)
+        if state["second_gpu_note"]:
+            by_role = {v["role"]: v for v in state["variants"]}
+            assert by_role["decision"]["generation"] == "2.5" and "llm-large" in by_role
+            assert worst_band(state["fit"]) == "too-tight"
+
+
+def test_flags_follow_the_chosen_generation(data):
+    flags = load("flags.yaml")
+    blocks = {b["comment"]: b for b in flags["per_slot"]}
+    for uc, setup, batch, state in all_states(data):
+        gens = {v["role"]: v["generation"] for v in state["variants"]}
+        for f in state["flags"]:
+            if f["scope"] == "setup":
+                continue
+            block = blocks[f["scope"]]
+            assert block["generation"] is None or any(
+                gens.get(r) == block["generation"] for r in block["roles"]
+            ), (uc["id"], setup["id"], block["id"])
+    # Decision 2.5 on regional-96 gets its own block and none of the 2.0 block.
+    state = _state_for("ran-energy-saving", "regional-96", {"decision": "2.5", "safety": "1.x"})
+    scopes = {f["scope"] for f in state["flags"]}
+    by_id = {b["id"]: b["comment"] for b in flags["per_slot"]}
+    assert by_id["decision-2-5"] in scopes and by_id["decision"] not in scopes
+    state = _state_for("ran-energy-saving", "regional-48", {"decision": "2.5", "safety": "1.x"})
+    scopes = {f["scope"] for f in state["flags"]}
+    assert by_id["decision"] in scopes and by_id["decision-2-5"] not in scopes
+
+
+def test_setup_rows_follow_generation():
+    flags = load("flags.yaml")
+    gated = [r for r in flags["per_setup"] if r.get("when_generations")]
+    assert gated, "the Decision rows name the generation they are about"
+    assert all(set(r["when_generations"]) <= set(r.get("when_roles") or []) for r in gated)
+    moe = next(r for r in flags["per_setup"] if r["setting"] == "--moe-backend")
+    assert moe["when_generations"] == {"decision": ["2.0"]}
+    serving = ex._serving_data(REPO_ROOT)
+    placement = {"core": {"runs": ["decision"]}}
+    for gen, shown in (("2.0", True), ("2.5", False)):
+        state = ex._state("UC-OPS-05", placement, SETUP_BY_ID["core-amd"], "yes", serving, {"decision": gen})
+        assert any(f["setting"] == "--moe-backend" for f in state["flags"]) is shown, gen
+    beside = next(r for r in flags["per_setup"] if r["setting"] == "Decision beside the vLLM slots")
+    assert beside["when_generations"] == {"decision": ["2.5"]}
 
 
 def test_quantized_check_matches_variants(data):
@@ -521,7 +739,7 @@ def test_decision_only_settings_need_decision(data):
 def _start_bands(uc_id, setup):
     """Bands per GPU with every placed slot at its starting build, from the data files."""
     acc = setup["accelerators"]
-    weights = unswapped_weights(placed(uc_id, setup["tier"]))
+    weights = unswapped_weights(placed(uc_id, setup["tier"]), setup, page_generations(uc_id))
     bins = ex.pack(weights, acc["count_per_node"], acc["memory_per_gpu_gb"], fill_pct=BANDS["fits_max_pct"])
     return [ex.band(100 * sum(w for _, w in b) / acc["memory_per_gpu_gb"], BANDS) for b in bins]
 
@@ -619,9 +837,13 @@ def test_option_states_follow_rules(data):
             "arch": setup["accelerators"]["arch"],
             "fp8_swap": "yes" if any(v["operator_made"] for v in state["variants"]) else "no",
         }
+        gens = state_generations(state)
         for src, o in zip(OPTIONS, state["options"]):
-            for key in ("name", "engine", "tiers", "what", "set", "check", "limits", "related"):
+            for key in ("name", "engine", "tiers", "what", "check"):
                 assert o[key] == src[key], f"{src['id']}.{key} not copied from options.yaml"
+            for key in ("set", "limits"):
+                assert o[key] == [i for i in src[key] if offered(src, i, gens)], (src["id"], key)
+            assert o["related"] == [r for r in src["related"] if offered(src, r["title"], gens)], src["id"]
             helps = {w["use_case"]: w["reason"] for w in src["where_it_helps"]}
             failing = [r for r in src["applies_when"] if props[r["rule"]] not in r["allowed"]]
             assert o["would_help"] == (uc["id"] in helps)
@@ -640,6 +862,44 @@ def test_option_states_follow_rules(data):
             else:
                 assert o["state"] == "little"
                 assert o["reason_text"] is None and o["reason_id"] is None
+
+
+def state_generations(state):
+    """Role -> generations of the builds a state shows, at every tier."""
+    out = {}
+    for v in state["variants"] + state["other_tier_variants"]:
+        out.setdefault(v["role"], set()).add(v["generation"])
+    return out
+
+
+def offered(src, item, gens):
+    """A scoped option detail shows only when one of its roles runs at a generation it names."""
+    scope = next((s["generations"] for s in src.get("scopes") or [] if s["item"] == item), None)
+    if scope is None:
+        return True
+    return any(gens.get(role, set()) & set(allowed) for role, allowed in scope.items())
+
+
+def test_scoped_details_follow_generation(data):
+    # The 31B drafters show only beside the 2.0 large LLM; the 2.5 FP8 line only beside 2.5.
+    spec = next(o for o in OPTIONS if o["id"] == "speculative-decoding")
+    mtp = next(i for i in spec["set"] if "MTP drafter" in i)
+    assert offered(spec, mtp, {"llm-large": {"2.0"}})
+    assert not offered(spec, mtp, {"llm-large": {"2.5"}})
+    assert not offered(spec, mtp, {})
+    seen = set()
+    for uc, setup, batch, state in gpu_states(data):
+        o = option(state, "speculative-decoding")
+        seen.add(mtp in o["set"])
+    assert True in seen
+
+
+def test_whole_option_generation_scope():
+    pd = {**next(o for o in OPTIONS if o["id"] == "pd-split"), "generations": {"llm-large": ["2.0"]}}
+    s = ex.option_state(pd, SETUP_BY_ID["core-nvidia"], "yes", "UC-KNOW-01", generations={"llm-large": {"2.5"}})
+    assert s["state"] == "not-applicable" and s["reason_id"] == "other-generation"
+    s = ex.option_state(pd, SETUP_BY_ID["core-nvidia"], "yes", "UC-KNOW-01", generations={"llm-large": {"2.0"}})
+    assert s["state"] == "helps"
 
 
 def _helps_roles(src, uc_id):
