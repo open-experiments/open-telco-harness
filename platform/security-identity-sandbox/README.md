@@ -120,6 +120,8 @@ A read-only tool loop stays on the base sandbox or the execution layer, because 
 | Tool authorization | Keycloak acts as the MCP authorization server, and the gateway exchanges tokens per backend and checks each tool against the token's roles, as [PB-05 Integration](../integration/README.md) describes | [Keycloak MCP authorization server](https://www.keycloak.org/securing-apps/mcp-authz-server); [RFC 8693 OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693) |
 | Platform secrets | External Secrets Operator syncs secrets from your vault; authenticate its secret store with short-term credentials and allow its egress explicitly | [External Secrets Operator](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/html/security_and_compliance/external-secrets-operator-for-red-hat-openshift) |
 | Tool credentials | Injected at the network boundary, so the agent never holds them | [MCP gateway credentials with Vault](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.5/html/secure_your_traffic/mcp-gateway-vault) |
+| Decision 2.5 server | strands-decider binds to loopback and has no authentication. Keep it on loopback behind an authenticating sidecar, or bind all interfaces with a network policy that admits only the gateway. The gateway route requires authentication and exposes only `/v1/systemone` and `/health`, never `/invocations`, which runs the same handler. The gate job is the only caller, as [PB-04](../serving-routing-placement/README.md#decision-25-behind-the-gateway) shows | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| Reranker remote code | The 2.5 Reranker needs `--trust-remote-code`, which runs the repository's `llama_bidirectional_model.py` in the serving pod. Before you turn it on, review that file at the pinned revision and diff it against the base model's file, which imports only torch, transformers, and the Python standard library, with no network, process, or file access. Serve only the reviewed revision, block floating revisions, and review the diff again at every revision change | [OTel-2.5-Reranker-1B card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B); [base model file at revision 82876565](https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/blob/828765652b05bd439c9789d2a6d093db1caa1443/llama_bidirectional_model.py) |
 
 | Parameter | What it controls | Who sets it | How to calibrate |
 |---|---|---|---|
@@ -136,11 +138,12 @@ This page gives no default values. You set each parameter with security review a
 | Keep write credentials out of the agent | Sandbox and secret store | [MCP gateway credentials with Vault](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.5/html/secure_your_traffic/mcp-gateway-vault) |
 | Send every write through a gated action request | The [decision gate](../../architecture/decision-gate.md) and [PB-07 Action layer](../action-layer/README.md) | [Every layer counts](https://developers.redhat.com/articles/2026/05/14/every-layer-counts-defense-depth-ai-agents-red-hat-ai) |
 | Review tool descriptions as changes | MCP server catalog, behind the gateway | [PB-05 Integration](../integration/README.md) |
+| Record the 2.5 large LLM's reasoning text in the audit trail only; never parse it, and never show it to an approver or pass it to the gate | Agent harness and audit trail | [vLLM Muse Glimmer recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) |
 | Treat retrieved passages as data, not instructions | Agent prompt and the gateway screen | [ETSI EN 304 223](https://www.etsi.org/deliver/etsi_en/304200_304299/304223/02.01.01_60/en_304223v020101p.pdf) |
 
 ### Zero-tolerance rules
 
-No operator setting relaxes three things: no shell in an agent pod, secrets never in model context, and no runtime adapter loading. They are rules, not parameters.
+No operator setting relaxes four things: no shell in an agent pod, secrets never in model context, no runtime adapter loading, and no remote code from an unreviewed or floating revision. They are rules, not parameters.
 
 ### Air-gapped mirror flow
 
@@ -154,7 +157,8 @@ No operator setting relaxes three things: no shell in an agent pod, secrets neve
 ```text
 HF_HUB_OFFLINE=1
 # models from the internal registry as signed ModelCar images
-# Decision gate: /v1/chat/completions with logprobs (no /v1/systemone offline)
+# Decision 2.0 gate: /v1/chat/completions with logprobs
+# Decision 2.5 gate: /v1/systemone on strands-decider, mirrored at its pinned version
 ```
 
 ### What changes offline
@@ -164,7 +168,7 @@ HF_HUB_OFFLINE=1
 | Prefix scoring is approximate | Precise scoring needs tokenizer artifacts that the mirror may not hold | Approximate prefix scoring, the replica scheduler's default |
 | No runtime adapter loading | Runtime loading is an injection path, and there is no hub to pull from | Static adapters from internal object storage, pinned by digest |
 | No external provider routes | Routes to cloud model services need the internet | On-site slots only |
-| `/v1/systemone` is unavailable | It needs a nightly engine build that the mirror doesn't carry | `/v1/chat/completions` with logprobs for the Decision slot |
+| Decision 2.0 has no `/v1/systemone` | On vLLM it needs a nightly engine build that the mirror doesn't carry | `/v1/chat/completions` with logprobs for Decision 2.0. Decision 2.5 serves `/v1/systemone` from strands-decider, which the mirror carries at its pinned version |
 
 ### Worked example: alarm and root-cause triage
 
@@ -197,7 +201,7 @@ Any component can be replaced. The Red Hat products named here show one way to b
 |---|---|---|
 | `llm` | OTel-2.0-LLM-31B-IT or a smaller OTel LLM, pinned by revision | The agent's model; the agent reaches it only through the AI Gateway |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Screens prompts and answers for abstention; it is not the tool-response screen, which runs at the MCP Gateway |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Offline, read labels through `/v1/chat/completions` with logprobs |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, on the regional-96 and core setups; OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups; pinned by revision | Decision 2.5: only the gate job calls it, through the authenticated gateway route. Decision 2.0: read labels through `/v1/chat/completions` with logprobs |
 
 ## Sources and acceptance
 
@@ -227,12 +231,17 @@ Each key claim links its source, as set out in [the Sources table](../../framewo
 | 19 | Indirect prompt injection and data poisoning are AI-specific security risks | project documentation | [ETSI EN 304 223](https://www.etsi.org/deliver/etsi_en/304200_304299/304223/02.01.01_60/en_304223v020101p.pdf) |
 | 20 | SPIFFE keys and certificates are short-lived and rotate automatically, and workloads fetch new ones from the Workload API before they expire | project documentation | [SPIFFE concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/) |
 | 21 | The MCP gateway can fetch credentials from Vault and inject them into requests to MCP servers | Red Hat guidance | [MCP gateway credentials with Vault](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.5/html/secure_your_traffic/mcp-gateway-vault) |
+| 22 | strands-decider 0.4 binds to 127.0.0.1 with no authentication, serves `/invocations` with the same handler as `/v1/systemone`, and its docs say to use the server for local experiments only | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
+| 23 | The OTel 2.5 Reranker is served with `--trust-remote-code`, which loads `llama_bidirectional_model.py` from its repository | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 24 | The base model's `llama_bidirectional_model.py` at revision 82876565 imports only torch, transformers, and the Python standard library | project documentation | [llama-nemotron-rerank-1b-v2 file at revision 82876565](https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/blob/828765652b05bd439c9789d2a6d093db1caa1443/llama_bidirectional_model.py) |
 
 - Gate: every agent has its own workload identity, and no two agents share a token.
 - Gate: no agent pod has a shell or a write credential.
 - Gate: every agent pod's egress reaches only the AI Gateway and the MCP Gateway.
 - Gate: tool-response screening at the MCP Gateway fails closed.
 - Gate: mirror images are signature-verified at admission.
+- Gate: a request to the Decision 2.5 server without a token, or to `/invocations`, is refused.
+- Gate: the remote code of the Reranker is reviewed and diffed at the pinned revision before `--trust-remote-code` is turned on.
 
 ## Operating model
 

@@ -1690,9 +1690,53 @@ def test_security_sources_unchanged():
     import sys
 
     table = table_with_header(SECURITY, "Sources and acceptance", ["#", "Claim", "Basis", "Source"])
-    assert len(table) - 1 == 22
+    assert len(table) - 1 == 25
     rc = subprocess.run([sys.executable, "-m", "tools.site.facts", "--check"], cwd=REPO_ROOT, capture_output=True)
     assert rc.returncode == 0, rc.stderr.decode()
+
+
+RERANKER_BASE_FILE = (
+    "https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/blob/"
+    "828765652b05bd439c9789d2a6d093db1caa1443/llama_bidirectional_model.py"
+)
+STRANDS_DECIDER = "https://github.com/strands-labs/strands-decider/tree/v0.4.0"
+
+
+def test_security_reranker_remote_code_review():
+    table = table_with_header(SECURITY, "Reference design", ["Concern", "Design", "Source"])
+    row = next(r for r in table[1:] if r[0] == "Reranker remote code")
+    design = row[1]
+    for want in ("`--trust-remote-code`", "`llama_bidirectional_model.py`", "pinned revision",
+                 "diff", "base model", "floating revisions"):
+        assert want in design, want
+    assert RERANKER_BASE_FILE in row[2], row[2]
+
+
+def test_security_decision_server_auth():
+    table = table_with_header(SECURITY, "Reference design", ["Concern", "Design", "Source"])
+    row = next(r for r in table[1:] if r[0] == "Decision 2.5 server")
+    design = row[1]
+    for want in ("no authentication", "sidecar", "network policy", "`/v1/systemone`", "`/health`",
+                 "`/invocations`", "gate job"):
+        assert want in design, want
+    assert STRANDS_DECIDER in row[2], row[2]
+
+
+def test_security_reasoning_text_audit_only():
+    text = re.sub(r"\s+", " ", body(SECURITY))
+    sentences = re.split(r"(?<=[.!?|])\s", text)
+    assert any("reasoning" in s and "audit" in s and "never parse" in s for s in sentences)
+
+
+def test_security_zero_tolerance_covers_remote_code():
+    text = _h3_text(reference_design_text(SECURITY), "Zero-tolerance rules")
+    assert "four things" in text and "remote code" in text
+
+
+def test_security_offline_decision_rows_by_generation():
+    table = table_with_header(SECURITY, "Reference design", ["What changes offline"])
+    text = _table_text(table)
+    assert "Decision 2.0" in text and "Decision 2.5" in text and "strands-decider" in text
 
 
 def test_security_no_shell_rule_has_no_default():
