@@ -691,8 +691,9 @@ def _systemone_answer(qid: str, answer: dict, options: list[str] | None, want_ty
     choice = answer.get("choice")
     if isinstance(choice, str) and not is_placeholder(choice) and probs:
         top = max(probs.values())
-        if probs.get(choice) != top:
-            best = next(k for k, v in probs.items() if v == top)
+        # NaN compares unequal to everything; the range check above already reports it.
+        best = next((k for k, v in probs.items() if v == top), None)
+        if best is not None and probs.get(choice) != top:
             out.append(f"{where}.choice '{choice}' is not the most probable option; '{best}' is")
     conf = answer.get("confidence")
     if _number(conf) and probs:

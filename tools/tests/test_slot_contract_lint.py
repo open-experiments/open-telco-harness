@@ -1444,3 +1444,12 @@ def test_placed_role_waits_for_unmatched_request(tmp_path):
     call = step(1, "`llm`: `POST /v1/chat/completions`.", {"model": "otel-llm-31b", "messages": []}, chat_response())
     findings = run(tmp_path, uc_page(call, ["llm-large", "decision"]))
     assert len(findings) == 1 and "otel-llm-31b" in findings[0].message, findings
+
+
+def test_bite_systemone_nan_probability_reported_not_crash():
+    """A NaN probability is reported by the range check instead of crashing the choice check."""
+    answer = {"type": "single", "choice": "ACT",
+              "probabilities": {"LOOK": float("nan"), "NOTIFY": 0.1, "REVIEW": 0.1, "ACT": 0.1, "STOP": 0.1},
+              "confidence": 0.1}
+    problems = sc._systemone_answer("gate", answer, ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"], None)
+    assert any("between 0 and 1" in p for p in problems), problems
