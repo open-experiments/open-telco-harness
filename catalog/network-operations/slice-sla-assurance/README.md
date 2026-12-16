@@ -33,7 +33,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run enterprise network slices"
   measures: ["SLO breach minutes", "Time to detect"]
   risk: "A wrong slice change affects an enterprise customer, so every change needs approval."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: slice KPIs and analytics are collected regionally or centrally."}
   regional: {runs: ["embedding", "reranker", "safety", "llm-small"], note: "Retrieval, the evidence check, and the breach warning run here."}
@@ -87,11 +87,11 @@ This recipe has no Decision slot, so a rule decides every request. A breach warn
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `llm`, large | OTel-2.0-LLM-31B-IT, pinned by revision | The assurance agent: calls tools, correlates evidence, and sends action requests | Core |
+| `llm`, large | OTel-2.5-LLM-30B, pinned by revision | The assurance agent: calls tools, correlates evidence, and sends action requests | Core |
 | `llm`, small | OTel-LLM-4B-IT, pinned by revision | Drafts the breach warning from typed evidence, with no tools | Regional |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Checks the evidence behind each request, called by the gate job | Regional |
-| `embedding` | OTel-Embedding-600M, 4B, or 8B, pinned by revision | Turns SLA documents and reports into vectors | Regional |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Puts the best passages first | Regional |
+| `embedding` | OTel-2.5-Embedding-740M, pinned by revision | Turns SLA documents and reports into vectors | Regional |
+| `reranker` | OTel-2.5-Reranker-1B, pinned by revision | Puts the best passages first | Regional |
 
 ### Worked example: a factory slice nears its latency objective
 
@@ -125,12 +125,12 @@ The agent then proposes, in `sla-req-3304`, a service order that adds a second u
 
 ### Model call
 
-Each flagged slice makes one 31B call per tool round, one Embedding and one Reranker call per query, one small-LLM call for the warning, and one Safety call per action request, made by the gate job. Slices the forecast does not flag make no model call. Embedding, Reranker, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the 31B in the core pool.
+Each flagged slice makes one large LLM call per tool round, one Embedding and one Reranker call per query, one small-LLM call for the warning, and one Safety call per action request, made by the gate job. Slices the forecast does not flag make no model call. Embedding, Reranker, Safety, and the small LLM run in the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools), and the large LLM in the core pool.
 
-1. **Read the forecast.** `llm` (31B): `POST /v1/chat/completions` with `tools`; the typed result returns with its evidence id and hash.
+1. **Read the forecast.** `llm` (large): `POST /v1/chat/completions` with `tools`; the typed result returns with its evidence id and hash.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<slice assurance skill>"},
                   {"role": "user", "content": "Run sla-run-3301: slice-fx-07 flagged on slo-fx07-ul-latency"}],
      "tools": [{"type": "function", "function": {"name": "forecast_kpi", "description": "Typed forecast for one slice KPI",
@@ -146,14 +146,14 @@ Each flagged slice makes one 31B call per tool round, one Embedding and one Rera
     {"role": "tool", "tool_call_id": "call-3", "content": "{\"kpi\": \"DelayE2EUlNs\", \"unit\": \"milliseconds\", \"current\": 8.2, \"forecast\": [{\"minutes\": 60, \"value\": 9.4}, {\"minutes\": 120, \"value\": 10.8}], \"slo\": {\"operator\": \"<=\", \"target\": 10.0}, \"crosses_at_minutes\": 95}"}
     ```
 
-2. **Embed the query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`.
+2. **Embed the query.** `embedding`: `POST /v1/embeddings`, through `search_corpus`, with the query prefix; passages are indexed with `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["slice uplink latency rising with UPF load, mitigation runbook"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: slice uplink latency rising with UPF load, mitigation runbook"]}
     ```
 
     ```json
-    {"object": "list", "data": [{"index": 0, "embedding": [0.0119, -0.0362, 0.0247]}]}
+    {"object": "list", "data": [{"index": 0, "embedding": [0.0119, -0.0362, "…"]}]}
     ```
 
 3. **Rerank the passages.** `reranker`: `POST /rerank`.
@@ -223,7 +223,7 @@ Each flagged slice makes one 31B call per tool round, one Embedding and one Rera
 | Job templates in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Run the schedule and the gate of record, with the Safety evidence check, hold rule, rule outcome, approval node, re-check, execution, rollback, and audit. Only they hold the slice write credential |
 | Automation Orchestrator for Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Your Automation Orchestrator workflow takes over once you build and test its failure branch to end in STOP |
 | Event-Driven Ansible in Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Optional: starts a run from a relayed NWDAF event. You write the rulebook |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the 31B | Serves the slots in the shared pools. You pin each revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Embedding, Reranker, Safety, and the small LLM; core for the large LLM | Serves the slots in the shared pools. You pin each revision |
 | Model Registry and NeMo Guardrails in Red Hat OpenShift AI | Deploy | Core | Record each checkpoint revision and its evaluation pass, and screen input and tool responses |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes each tool call against the caller's tool roles |
 | Shared MCP servers [`tmf-assurance`](../../../platform/integration/README.md#tmf-assurance), [`tmf-inventory`](../../../platform/integration/README.md#tmf-inventory), [`core-sba-ro`](../../../platform/integration/README.md#core-sba-ro), and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) | Deploy | Regional or core | Alarms and KPIs, inventory, NF status, and the only write path |
@@ -240,26 +240,29 @@ Each flagged slice makes one 31B call per tool round, one Embedding and one Rera
 
 ## What you need
 
-- [ ] Models: the slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the slots in the slots table, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: the pages for [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
-- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, Safety, and the small LLM, and the core pool runs the 31B
-- [ ] Structured SLOs: read from TMF657 records or slice profiles, never extracted from SLA prose at run time, because the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#autonomous-operational-task-completion-not-benchmarked) lists SLA and QoS extraction as not benchmarked; a person enters any SLO that exists only in contract text
+- [ ] Placement: the regional [shared model pools](../../../platform/serving-routing-placement/README.md#shared-model-pools) run Embedding, Reranker, Safety, and the small LLM, and the core pool runs the large LLM
+- [ ] Structured SLOs: read from TMF657 records or slice profiles, never extracted from SLA prose at run time, because no evaluation results are published apart from the [SFT card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint)'s GSM8K result; a person enters any SLO that exists only in contract text
 - [ ] Read tools: slice SLOs and profiles, finished slice KPIs, analytics where you have an approved path, and your own forecasting tool, each behind the MCP Gateway, which denies a call unless a role allows it
 - [ ] Corpora: the customer's SLA documents, runbooks, and past breach reports, each with a usage-rights entry ([PB-05](../../../platform/integration/README.md#knowledge-sources-and-usage-rights))
-- [ ] Reranker check: compare `/rerank` scores with `sentence-transformers` scores on held-out pairs, because the OTel rerankers are Qwen3 fine-tunes with a one-label head
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets)), and compare `/rerank` scores with `sentence-transformers` scores on held-out pairs
 - [ ] Agent identity: a workload identity bound to the read roles and `submit_action_request` only, as PB-08 sets out
 - [ ] Traces: tool calls, forecasts, gate decisions, and approvals, as PB-09 sets out
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the small LLM and the Safety slot with their own pinned revisions and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -285,15 +288,15 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Golden set | Replayed slice incidents and near misses with outcomes your SMEs confirmed, because the card asks for task-specific evaluation before any non-supervised use | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#autonomous-operational-task-completion-not-benchmarked) |
+| Golden set | Replayed slice incidents and near misses with outcomes your SMEs confirmed, scored before the shadow stage, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
 | Tool contracts | A pinned contract for each read tool, with SLOs read from TMF657 records and slice profiles | [TMF657 Service Quality Management repository](https://github.com/tmforum-apis/TMF657_ServiceQualityManagement), [3GPP network slice management](https://www.3gpp.org/technologies/slice-management) |
 | SLO source | Whether your SLOs live in a TMF657 API, slice profiles, or only BSS records and contracts, and where the `ServiceProfile` is read | [TMF657 Service Quality Management repository](https://github.com/tmforum-apis/TMF657_ServiceQualityManagement) |
 | Slice KPIs | Whether your RAN and UPF vendors produce the per-slice measurements behind the slice KPIs, and at what period | [3GPP TS 28.554](https://www.3gpp.org/DynaReport/28554.htm) |
 | NWDAF and MDA path | Whether an approved subscriber can read slice load and service experience at S-NSSAI level from your NWDAF, and whether you run an MDA producer; without them, the flow runs on SLOs, KPIs, and the forecast | [3GPP TS 23.288](https://www.3gpp.org/DynaReport/23288.htm), [3GPP TS 28.104](https://www.3gpp.org/DynaReport/28104.htm) |
 | Forecasting tool | Its form, inputs, horizon, and output, tested against past breaches | [3GPP TS 28.104](https://www.3gpp.org/DynaReport/28104.htm) |
 | Slice change path | Whether changes go through a TS 28.531 modification or a TMF641 service order, and which can be rolled back | [3GPP TS 28.531](https://www.3gpp.org/DynaReport/28531.htm), [TMF641 Service Ordering repository](https://github.com/tmforum-apis/TMF641_ServiceOrder) |
-| Domain corpus | The customer's SLA documents, runbooks, and past breach reports in retrieval, each with a usage-rights entry, because the card's training leaves out network-performance data | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Language scope | Tests in every language your SLA documents and slice owners use, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Domain corpus | The customer's SLA documents, runbooks, and past breach reports in retrieval, each with a usage-rights entry, because the Embedding card publishes no retrieval results, so you measure recall on your own corpus | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| Language scope | Tests in every language your SLA documents and slice owners use, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -332,9 +335,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B has not been evaluated for autonomous, closed-loop completion of operational telecom tasks, including extracting quantitative SLA and QoS parameters from a natural-language service request, and needs task-specific evaluation before any non-supervised use | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#autonomous-operational-task-completion-not-benchmarked) |
-| 2 | The 31B training leaves out network-performance data such as KPIs and 5G performance metrics | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
 | 4 | The Safety model answers from the retrieved context, or returns a fixed refusal sentence when the context is missing or insufficient | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 5 | TMF657 is the TM Forum Open API for service quality management; its resources include service level specifications and service level objectives, with a warning threshold per objective | project documentation | [TMF657 Service Quality Management repository](https://github.com/tmforum-apis/TMF657_ServiceQualityManagement) |
 | 6 | NG.116 defines the Generic Network Slice Template, a set of attributes that characterise a type of network slice; a provider maps customer requirements into those attributes to make a NEST | project documentation | [GSMA NG.116 Generic Network Slice Template](https://www.gsma.com/newsroom/gsma_resources/ng-116-generic-network-slice-template-v8-0/) |
@@ -351,8 +354,8 @@ Apply these settings in order. Every action class starts at the shadow stage, an
 
 1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and its licence chain in the model registry.
 2. Connect slice SLOs, profiles, KPIs, analytics where you have a path, and the forecasting tool as read tools, and register every slice change as `write_high`.
-3. Register the corpora, then deploy Embedding and Reranker and run the reranker score check.
-4. Deploy Safety and the small LLM at the regional site, then the 31B at the core.
+3. Register the corpora, index them as the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change) sets out, then deploy Embedding and Reranker and run the reranker score check.
+4. Deploy Safety and the small LLM at the regional site, then the large LLM at the core, and run a fixed-input output check.
 5. Have each owner load the parameters from Governance, with every class at the shadow stage.
 6. Run PB-02 offline acceptance on replayed slice incidents, with trajectory checks that the agent reads SLOs and KPIs before it warns or proposes.
 7. Promote to the assist stage, then the recommend stage, only through the PB-06 stage register.
@@ -372,8 +375,8 @@ Apply these settings in order. Every action class starts at the shadow stage, an
 ## Limitations
 
 - It never changes a slice without approval; every slice change goes to REVIEW.
-- SLA and QoS extraction from prose is not benchmarked, as the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#autonomous-operational-task-completion-not-benchmarked) states, so no SLO value comes from an LLM reading contract text.
+- No evaluation of SLA and QoS extraction from prose is published, so no SLO value comes from an LLM reading contract text.
 - The NWDAF consumer path, MDA, and TMF657 vary by operator; without them, the flow runs on SLOs, KPIs, and the forecast alone.
 - Its warnings are only as good as your forecasting tool; check forecast breaches against actual breaches.
-- The 31B training leaves out KPI data, as the [31B model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) states, and the quality claims cover English only.
+- The cards' evaluation covers English only.
 - The AI Act class is your legal team's call, recorded in the [classification record](../../../platform/compliance-operating-model/README.md).

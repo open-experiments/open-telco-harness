@@ -35,7 +35,7 @@ card:
   audience: "RAN optimisation engineers, change approvers, and risk owners"
   measures: ["Time to spot a degrading cell", "Proposals accepted by approvers"]
   risk: "A wrong parameter change could hurt coverage, so an approver signs off each one."
-slot_generations: {llm-small: "1.x", llm-large: "2.0", safety: "1.x", classification: "1.x"}
+slot_generations: {llm-small: "1.x", llm-large: "2.5", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: health checks read counters collected at the regional site."}
   regional: {runs: ["classification", "safety", "llm-small"], note: "Fault labels, the Safety check, and routine health notes run here."}
@@ -59,13 +59,13 @@ Any gain is a target, measured against a shadow-stage baseline.
 1. A scheduled check job asks your analysis tools for flagged cells each period, or a threshold-crossing alarm starts one.
 2. Classification labels each flagged cell's likely fault class in your taxonomy.
 3. The small LLM writes a health note from the finding and label, with no tools, and the check job sends it as an action request.
-4. Where a parameter change may help, the 31B reads KPI series, cell configuration, neighbour relations, and alarms through read tools.
+4. Where a parameter change may help, the large LLM reads KPI series, cell configuration, neighbour relations, and alarms through read tools.
 5. The agent proposes the change as an action request. The gate job checks the evidence with Safety and stops if SON may own the parameter; a rule then decides the request.
 6. After approval, a change job applies it through your EMS or SMO, checks the KPIs afterwards, and rolls back on failure.
 
 ### Worked example: late handovers toward one neighbour
 
-Check `hc-7702` flags `nrcell-3307-2`, whose handover success toward `nrcell-3308-1` has dropped, and Classification labels `late-handover`. The health note is [NOTIFY by rule](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call). The 31B finds `cellIndividualOffset` toward that neighbour at 0, not owned by SON, and proposes one step up in `req-7702-2`, which is REVIEW by rule; the `approver` role signs off.
+Check `hc-7702` flags `nrcell-3307-2`, whose handover success toward `nrcell-3308-1` has dropped, and Classification labels `late-handover`. The health note is [NOTIFY by rule](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call). The large LLM finds `cellIndividualOffset` toward that neighbour at 0, not owned by SON, and proposes one step up in `req-7702-2`, which is REVIEW by rule; the `approver` role signs off.
 
 ## Data path and build
 
@@ -91,7 +91,7 @@ Counters land as files or a stream in your PM store, your analysis tools compute
 
 ### Model call
 
-Each health note makes one Classification call, one small-LLM call, and one Safety call per flagged cell. An investigation adds one 31B call per tool round and one Safety call per request. There is no Decision call: rules decide every request at the [decision gate](../../../architecture/decision-gate.md).
+Each health note makes one Classification call, one small-LLM call, and one Safety call per flagged cell. An investigation adds one large LLM call per tool round and one Safety call per request. There is no Decision call: rules decide every request at the [decision gate](../../../architecture/decision-gate.md).
 
 1. **Label the fault.** `classification`: `POST /classify`, with `model` and `input`, from `classify_cell_finding`, labelled in your taxonomy.
 
@@ -115,10 +115,10 @@ Each health note makes one Classification call, one small-LLM call, and one Safe
     {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "nrcell-3307-2: handovers toward nrcell-3308-1 are attempted as often as before but succeed less often. Likely late handover toward that neighbour."}}]}
     ```
 
-3. **Read the configuration.** `llm` (31B): `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
+3. **Read the configuration.** `llm` (large): `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<health-check skill text>"},
                   {"role": "user", "content": "Check hc-7702: late-handover on nrcell-3307-2"}],
      "tools": [{"type": "function", "function": {"name": "get_cell_config", "description": "Read allow-listed NRM attributes",
@@ -180,7 +180,7 @@ Each health note makes one Classification call, one small-LLM call, and one Safe
 |---|---|---|---|
 | PM collection into your PM store via the SMO or your vendor EMS | Deploy | Regional or core | Lands counter files before any tool reads them; you already run it |
 | Your analysis tools, with KPI formulas, baselines, and detectors | Deploy | Regional or core | Compute every number and flag degrading cells; you already run them |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Safety, and the small LLM; core for the 31B | Serves the slots in the shared pools. You pin each revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional for Classification, Safety, and the small LLM; core for the large LLM | Serves the slots in the shared pools. You pin each revision |
 | Training Hub in Red Hat OpenShift AI | Deploy | Core | Retrains the Classification head with `classifier_sft` |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core | Authorizes and audits each tool call |
 | A scheduled job and an Event-Driven Ansible rulebook | Deploy | Core | Start health checks |
@@ -195,7 +195,7 @@ Each health note makes one Classification call, one small-LLM call, and one Safe
 
 ## What you need
 
-- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the three slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), the action layer ([PB-07](../../../platform/action-layer/README.md)), security and identity ([PB-08](../../../platform/security-identity-sandbox/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), and compliance ([PB-10](../../../platform/compliance-operating-model/README.md))
 - [ ] Analysis tools: your own tested tools compute every KPI; the LLM never computes the numbers
 - [ ] Integrations: read-only findings and configuration under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization)
@@ -205,9 +205,10 @@ Each health note makes one Classification call, one small-LLM call, and one Safe
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the small LLM and the Safety slot with their own pinned revisions and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 ```
@@ -242,10 +243,10 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | SON ownership read | Which parameters a SON function manages on each cell, and the read that returns `owned`, `not_owned`, or `unknown` | [3GPP TS 28.313](https://www.3gpp.org/DynaReport/28313.htm) |
 | Threshold alarm source | Which system emits threshold-crossing alarms, and over what API; until then the scheduled check is the only trigger | [TMF642 v5.0.1 specification](https://github.com/tmforum-apis/TMF642_AlarmManagement/blob/master/TMF642_Alarm_v5.0.1.oas.yaml) |
 | Evidence writer | A response-path writer for the MCP gateway, tested with a forced write failure; the gateway itself only authorizes | [MCP gateway authorization guide](https://docs.kuadrant.io/1.5.x/mcp-gateway/docs/guides/authorization/) |
-| KPI and RF data | Your performance counters and radio measurements, because the card leaves KPIs and RF data out of training | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Computed numbers | Your own tested analysis tools that compute each KPI from the counters, because the card asks for validation checks in high-impact use | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
+| KPI and RF data | Your performance counters and radio measurements, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Computed numbers | Your own tested analysis tools that compute each KPI from the counters, because the card says to verify generated telecom content before network-configuration use | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Fault classes | The Classification head retrained on cell-level findings in your fault taxonomy, because the shipped head covers eight synthetic drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
-| Language scope | Tests in every language your engineers read findings in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your engineers read findings in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -276,9 +277,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out KPIs, 5G performance metrics, and RF and spectral data | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | For high-impact operational use, deploy the 31B with retrieval, source attribution, validation checks, and human review | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#intended-use) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM card says: "Verify generated telecom content before operational, customer-facing, regulatory, safety or network-configuration use." | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The large LLM is trained on telecom tool calls, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | 4 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 5 | TeleLogs is a dataset of annotated 5G troubleshooting problems, and open reasoning LLMs struggled on it without domain adaptation | research | [TeleLogs paper](https://arxiv.org/abs/2507.21974) |
 | 6 | TS 28.552 specifies 5G performance measurements, and TS 38.215 specifies NR physical layer measurements | project documentation | [3GPP TS 28.552](https://www.3gpp.org/DynaReport/28552.htm), [3GPP TS 38.215](https://www.3gpp.org/DynaReport/38215.htm) |
@@ -304,7 +305,7 @@ Apply these steps in order. Every action class starts at the shadow stage.
 1. Pin each slot through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and its licence chain in the model registry.
 2. Write `get_cell_findings` and `get_cell_config`, with the SON ownership read.
 3. Retrain the Classification head with `classifier_sft`, and gate it on both Classification floors.
-4. Deploy the regional slots, the 31B, and the gate workflow.
+4. Deploy the regional slots, the large LLM, and the gate workflow, and run a fixed-input output check.
 5. Load the parameter capabilities, each `write_high`, and the SON hold rule into the register.
 6. In the shadow stage, run PB-02 acceptance on past findings and past changes.
 7. Promote to the assist stage, then the recommend stage, only through the PB-06 stage register.
@@ -324,4 +325,4 @@ Apply these steps in order. Every action class starts at the shadow stage.
 - It explains what the analysis tools compute; it doesn't replace them.
 - Until a SON ownership read exists for a parameter, every proposal on it ends in STOP.
 - The shipped Classification head knows drive-test classes only, so it needs your fault taxonomy first.
-- The quality claims cover English only, so findings in another language need their own evaluation.
+- The cards' evaluation covers English only, so findings in another language need their own evaluation.

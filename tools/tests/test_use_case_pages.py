@@ -2185,9 +2185,9 @@ def test_energy_parameters_named_without_values():
 
 SLICE = REPO_ROOT / "catalog/network-operations/slice-sla-assurance/README.md"
 SLICE_SLOTS = {"llm", "safety", "embedding", "reranker"}
-EXTRACTION_ANCHOR = (
-    "https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#autonomous-operational-task-completion-not-benchmarked"
-)
+# The SLO-extraction prerequisite rests on the 2.5 evaluation gap: no results
+# apart from the SFT card's GSM8K result.
+EXTRACTION_ANCHOR = "https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint"
 SLICE_EARLIER_IDS = (
     "case-8841",
     "inc-8812",
