@@ -66,7 +66,7 @@ flowchart TD
 One candidate moving up the ladder:
 
 1. A change lands, such as a new checkpoint, adapter, prompt, tool schema, or gate policy. The regression triggers table picks the stages that run.
-2. Intake and smoke: the pipeline starts the pinned revision with its declared serving flags and chat template, then runs the self-identification check on 2.0 checkpoints, the fixed-input check on 2.5 checkpoints (the repository's golden vectors for Decision 2.5), and the malformed-output checks.
+2. Intake and smoke: the pipeline starts the pinned revision with its declared serving flags and chat template, then runs the self-identification check on 2.0 checkpoints, the fixed-input check on 2.5 checkpoints (the repository's golden vectors for Decision 2.5, and a structure check for the large LLM), and the malformed-output checks.
 3. Public sanity: the evaluation runner runs the GSMA Open-Telco suite and the tool-calling regression set, and compares the scores with the incumbent's.
 4. Operator offline acceptance: golden sets and trajectory suites in your taxonomy replay on stateful mocks. The per-slot gates and the zero-tolerance rules decide. This is the acceptance decision.
 5. Safety and red team: Garak through EvalHub and the guardrail tests run, including prompt injection through tool output.
@@ -138,6 +138,7 @@ For Decision 2.5, calibrate the confidence floor the same way. Run the golden ga
 |---|---|---|
 | Decision golden vectors | Run the Decision repository's golden vectors through the pinned strands-decider server before traffic arrives, and compare each answer with the stored one | Any mismatch blocks the slot: the runtime is serving the checkpoint wrongly, for example plain vLLM loading it as a text generator |
 | Embedding parity | Embed the same operator texts with the serving engine on `/v1/embeddings`, where the caller adds the query and document prefixes, and with `sentence-transformers` at the pinned revision, with `prompt_name` set to `query` or `document`. Check that the prompts the repository's config holds match the prefixes the caller adds | A similarity below the embedding parity floor blocks the slot |
+| Large LLM fixed-input check | The model samples, so the check compares structure, not text. Send fixed prompts, one of them a tool-call prompt, at the card's sampling setting with a fixed `seed`. Each answer must have non-empty content, and the tool call must parse as JSON with the expected tool name and argument keys | Any failed answer blocks the slot: the wrong weights, template, or parsers may be loaded |
 | Large LLM sampling | Run the operator golden set twice on the pinned 2.5 large LLM: at the card's temperature 0.2, and at the base model recipe's temperature 1.0, `top_p` 0.95, and `top_k` 64. Score both runs with the per-slot gates | Keep the card's setting unless the recipe's setting scores better on your gates, and record the choice with the threshold set |
 
 For evaluation evidence, the SFT checkpoint card says only: "GSM8K accuracy is 4.8 points below the base model." No other evaluation results are published. Every gate on this page runs on your own sets ([OTel-2.5-LLM-SFT-Checkpoint card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint)).
