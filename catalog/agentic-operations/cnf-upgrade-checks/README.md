@@ -37,7 +37,7 @@ card:
   audience: "Change managers, approvers, and risk owners for CNF upgrades"
   measures: ["Upgrades passing post-checks first time", "Vendor delivery to production time", "Failed upgrades rolled back early"]
   risk: "A false ACT lets a risky upgrade run, so each class earns ACT."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", decision: "2.0", classification: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", decision: "2.5", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: CNF upgrades run on cluster sites, not at the cell site."}
   regional: {runs: ["decision", "safety", "classification", "embedding", "reranker"], note: "The gate labels, the check job's evidence check, failure labels, and retrieval run here."}
@@ -140,9 +140,9 @@ The Classification slot labels the failure first, and the Decision slot then giv
 
 | Label or signal | What runs | Approval |
 |---|---|---|
-| Rollback | The paired rollback job | None: covered by the upgrade's gate outcome |
-| Escalate, when rollback is unsafe or won't fix the cause (certificate, quota, dependency), or when the post-check cannot run | Hold the workload in place | The `approver` role, as REVIEW |
-| Weak label: malformed output, label mass below the Label-mass floor, or an unreachable label source | The paired rollback job for a rollback-safe class; an escalate-only class holds in place | None: covered by the upgrade's gate outcome |
+| Rollback, when the label is ACT | The paired rollback job | None: covered by the upgrade's gate outcome |
+| Escalate, when the label is REVIEW, NOTIFY, or LOOK, or when rollback is unsafe or won't fix the cause (certificate, quota, dependency), or when the post-check cannot run | Hold the workload in place | The `approver` role, as REVIEW |
+| Weak label: malformed output, confidence below the confidence floor, or an unreachable label source | The paired rollback job for a rollback-safe class; an escalate-only class holds in place | None: covered by the upgrade's gate outcome |
 | STOP | Freeze further upgrades of the workload and hold it in place for the `approver` (REVIEW); a STOP never cancels a rollback job already running | A person clears the freeze |
 
 This narrows the [PB-07](../../../platform/action-layer/README.md) default of always rolling back, for workloads whose rollback is unsafe. A weak label falls back to this rule rather than STOP, because the upgrade already ran.
@@ -164,12 +164,12 @@ Configure first, and train only on a measured gap, as [PB-03](../../../platform/
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT, pinned by revision | The agent: plans checks and reads diffs and release notes; the approver sees only the register's template summary | Core |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Gives the pre-upgrade gate label and the rollback-or-escalate label for `write_low` changes, called by the gate job | Regional |
+| `llm` | OTel-2.5-LLM-30B, pinned by revision | The agent: plans checks and reads diffs and release notes; the approver sees only the register's template summary | Core |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, or OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups, pinned by revision | Gives the pre-upgrade gate label and the rollback-or-escalate label for `write_low` changes, called by the gate job | Regional |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Checks the evidence behind each request, called by the check job | Regional |
 | `classification` | OTel-LLM-8.3B-Classification with its head retrained on your failure taxonomy, pinned by revision | Labels post-check failures | Regional |
-| `embedding` | OTel-Embedding-600M or OTel-Embedding-8B, pinned by revision | Turns release notes, MOPs, and advisories into vectors | Regional |
-| `reranker` | OTel-Reranker-0.6B or OTel-Reranker-4B, pinned by revision | Puts the best passages first | Regional |
+| `embedding` | OTel-2.5-Embedding-740M, pinned by revision | Turns release notes, MOPs, and advisories into vectors | Regional |
+| `reranker` | OTel-2.5-Reranker-1B, pinned by revision | Puts the best passages first | Regional |
 
 
 ### Worked example: a removed default in the release notes
@@ -205,12 +205,12 @@ On GitOps CNFs the upgrade is a pull request and the rollback a revert. With TAL
 
 ### Model call
 
-Each change makes one 31B call per tool round (four to eight), Embedding and Reranker calls per check, one Safety call, and a Decision call only for `write_low`. A failed post-check adds a Classification call and, for a rollback-safe `write_low` change, a rollback-or-escalate call.
+Each change makes one large LLM call per tool round (four to eight), Embedding and Reranker calls per check, one Safety call, and a Decision call only for `write_low`. A failed post-check adds a Classification call and, for a rollback-safe `write_low` change, a rollback-or-escalate call.
 
 1. **Read state.** `llm`: `POST /v1/chat/completions` with `tools`. The typed result returns with its call id and SHA-256 from the gateway.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<pre-upgrade check skill>"},
                   {"role": "user", "content": "Pre-check change chg-4417 for ims-core-0212 in ims-core"}],
      "tools": [{"type": "function", "function": {"name": "check_config_paths", "description": "Check required YANG paths; returns paths only",
@@ -226,10 +226,10 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
     {"role": "tool", "tool_call_id": "call-2", "content": "{\"result\": \"invalid\", \"missing\": [\"/sip/timers/t1\"]}"}
     ```
 
-2. **Embed the query.** `embedding`: `POST /v1/embeddings`.
+2. **Embed the query.** `embedding`: `POST /v1/embeddings`, with the query prefix; indexed chunks carry `title: <title or none> | text: `.
 
     ```json
-    {"model": "otel-embedding", "encoding_format": "float", "input": ["upgrade prerequisites required parameters removed defaults"]}
+    {"model": "otel-embedding", "encoding_format": "float", "input": ["task: search result | query: upgrade prerequisites required parameters removed defaults"]}
     ```
 
     ```json
@@ -267,24 +267,22 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
 
     No abstain here, so the evidence suffices; the text is discarded. Output starting "I do not have enough information based on the provided context to answer your question." would be STOP plus a notification.
 
-6. **Get the gate label.** `decision`: `POST /v1/chat/completions` from the gate job, with lettered [decision gate](../../../architecture/decision-gate.md) options; the State holds the check job's typed results.
+6. **Get the gate label.** `decision`: `POST /v1/systemone` from the gate job through the gateway, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"check_results\":{\"csv_phase\":\"Succeeded\",\"delivery\":\"olm\",\"pdb_disruptions_allowed\":1,\"pods_ready\":\"4/4\",\"scripted_checks\":\"pass\"},\"evidence_bundle\":{\"change\":\"chg-4421\",\"tool_results\":[{\"call_id\":\"call-15\",\"sha256\":\"dafaf11e295689187d1c6e675ecf04ede09890bc3bb8d3833220f30c5f7f5fe5\"},{\"call_id\":\"call-16\",\"sha256\":\"34b2c9a60b87df42459102cb44c469317a09f6d6d0c22428f1b0f07799808776\"}]},\"proposed_step\":{\"capability\":\"cnf.patch\",\"parameters\":{\"delivery\":\"olm\",\"namespace\":\"ims-core\",\"workload\":\"ims-core-0212\"},\"risk_class\":\"write_low\",\"summary\":\"Patch ims-core-0212 in ims-core to the chg-4421 release\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"check_results": {"csv_phase": "Succeeded", "delivery": "olm", "pdb_disruptions_allowed": 1, "pods_ready": "4/4", "scripted_checks": "pass"}, "evidence_bundle": {"change": "chg-4421", "tool_results": [{"call_id": "call-15", "sha256": "dafaf11e295689187d1c6e675ecf04ede09890bc3bb8d3833220f30c5f7f5fe5"}, {"call_id": "call-16", "sha256": "34b2c9a60b87df42459102cb44c469317a09f6d6d0c22428f1b0f07799808776"}]},
+       "proposed_step": {"capability": "cnf.patch", "parameters": {"delivery": "olm", "namespace": "ims-core", "workload": "ims-core-0212"}, "risk_class": "write_low", "summary": "Patch ims-core-0212 in ims-core to the chg-4421 release"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any change", "NOTIFY": "Tell the change owner; change nothing", "REVIEW": "A person approves the upgrade first", "ACT": "Run the upgrade within policy", "STOP": "Block the upgrade"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "D"},
-      "logprobs": {"content": [{"token": "D", "logprob": -0.3567,
-        "top_logprobs": [{"token": "D", "logprob": -0.3567}, {"token": "C", "logprob": -1.3863},
-                         {"token": "B", "logprob": -3.5066}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.03, "REVIEW": 0.25, "ACT": 0.70, "STOP": 0.01}, "confidence": 0.625}},
+     "usage": {"input_tokens": 402, "output_tokens": 1}, "latency_ms": 90.3}
     ```
 
-    ACT is 0.70 and the label mass is 1.00, but the interim `write_low` ceiling is REVIEW, so the approver signs off first.
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. The interim `write_low` ceiling is REVIEW, so the approver signs off.
 
 7. **Label the failure.** `classification`: `POST /classify` on typed fields, after the patch's post-check fails.
 
@@ -296,23 +294,22 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
     {"object": "list", "data": [{"index": 0, "label": "configuration-mismatch", "probs": [0.64, 0.14, 0.09, 0.06, 0.04, 0.03], "num_classes": 6}]}
     ```
 
-8. **Roll back or escalate.** `decision`: the same call with three options and its own readout filter, because the patch is `write_low` and rollback-safe.
+8. **Roll back or escalate.** `decision`: the same call with the rollback as the proposed step, because the patch is `write_low` and rollback-safe; the failed post-check table maps the label.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"change\":{\"capability\":\"cnf.patch\",\"risk_class\":\"write_low\"},\"failure_class\":\"configuration-mismatch\",\"post_check\":{\"probe\":\"readiness\",\"ready\":\"2/4\",\"waiting_reason\":\"CrashLoopBackOff\"},\"rollback\":{\"data_migration\":false,\"supported\":true}}\nQuestion: Should the failed upgrade be rolled back, escalated with the workload held in place, or stopped?\nOptions:\nA. Roll back\nB. Escalate\nC. STOP\nAnswer with the letter only."}]}
+    {"state": {"failure_class": "configuration-mismatch", "post_check": {"probe": "readiness", "ready": "2/4", "waiting_reason": "CrashLoopBackOff"}, "rollback": {"data_migration": false, "supported": true},
+       "proposed_step": {"capability": "cnf.rollback", "parameters": {"namespace": "ims-core", "workload": "ims-core-0212"}, "risk_class": "write_low", "summary": "Roll back ims-core-0212 in ims-core from the chg-4421 release"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits rolling back the failed upgrade, given the post-check?",
+       "criteria": {"LOOK": "Escalate and read more", "NOTIFY": "Escalate with a note", "REVIEW": "Escalate; hold the workload for the approver", "ACT": "Roll back now", "STOP": "Freeze further upgrades and hold in place"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "A"},
-      "logprobs": {"content": [{"token": "A", "logprob": -0.1625,
-        "top_logprobs": [{"token": "A", "logprob": -0.1625}, {"token": "B", "logprob": -2.0402}, {"token": "C", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.02, "REVIEW": 0.11, "ACT": 0.85, "STOP": 0.01}, "confidence": 0.8125}},
+     "usage": {"input_tokens": 236, "output_tokens": 1}, "latency_ms": 71.9}
     ```
 
-    Roll back is 0.85, so the paired rollback job runs under the patch's gate decision record.
+    ACT clears the floor, so the paired rollback job runs under the patch's gate decision record.
 
 ### Output and destination
 
@@ -327,7 +324,7 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
 ### Safety valves
 
 - GO needs passing scripted checks, an empty `unmet_prerequisites`, and no abstain from the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check). Anything else, or an unresolved evidence record, is STOP with no Decision call, and a notification lists what is missing on the change ticket.
-- Before the upgrade, malformed Decision output, a low label mass, or an unreachable label source is STOP.
+- Before the upgrade, malformed Decision output, a confidence below the confidence floor, or an unreachable label source is STOP.
 - On GitOps CNFs the post-check waits for Synced and Healthy on the merge commit, and a sync blocked by a window escalates. In a deny window, the rollback job turns on its manual-sync override, syncs the revert, and always restores it.
 - Release notes and events are untrusted, so the evidence bundle holds hashed tool-result references, and the summary comes from a register template.
 
@@ -350,8 +347,9 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
 | Automation Orchestrator for Red Hat Ansible Automation Platform | Deploy | Your Ansible Automation Platform | Your Automation Orchestrator workflow takes over once you build and test its failure branch to end in STOP. You set the Decision step to stop the branch on failure |
 | MCP Server for Red Hat Ansible Automation Platform, in read-only mode | Deploy | Your Ansible Automation Platform | Lets the agent read job status and structured results. You allow only its job-status tools for the agent's role |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core cluster | Authorizes each tool call. You add an `AuthPolicy` per tool and reject calls without the tool header |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Classification, and Safety, one service per slot, and Decision on a vLLM version its card names. You pin each revision |
-| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core pool | Serves the 31B agent. You pin the revision |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Embedding, Reranker, Classification, and Safety, one service per slot, and Decision 2.0 on the 48 GB setups. You pin each revision |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
+| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core pool | Serves the large LLM agent with the `muse_glimmer` tool and reasoning parsers. You pin the revision |
 | NeMo Guardrails and Model Registry in Red Hat OpenShift AI | Deploy | Your choice; core for the registry | Screen input and tool responses, and record each checkpoint revision and its evaluation pass |
 | Red Hat OpenShift and Red Hat OpenShift GitOps | Deploy | CNF clusters | Run the CNF and deliver its configuration. You set branch protection, code owners, a retry policy, and a deny window scoped to the CNF |
 | Merge queue and pull-request close job on your Git server | Deploy | Your Git server | Re-runs the pre-check job as a required status check at merge time, and closes forward pull requests older than the approval expiry |
@@ -368,30 +366,35 @@ Each change makes one 31B call per tool round (four to eight), Embedding and Rer
 
 ## What you need
 
-- [ ] Models: the six slots in the slots table, from [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain
-- [ ] Placement: shared regional pools for the five regional slots and the core 31B pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out
+- [ ] Models: the six slots in the slots table, from [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
+- [ ] Placement: shared regional pools for the five regional slots and the core large LLM pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+- [ ] Retrieval index: rebuild each 1.x index with the document prefix ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change))
 - [ ] Platform blueprints: see [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Write path: `submit_action_request` is the agent's only write tool, and only job templates in Red Hat Ansible Automation Platform hold write credentials
-- [ ] Gate endpoint: require a token on the gate endpoint, because the Decision card's recipe starts a server with no authentication
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Gate endpoint: require a token on the gate endpoint, because both Decision servers start with no authentication
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
 - [ ] Playbooks: each upgrade job paired with a post-check job and a rollback job, tested on a stateful mock
 - [ ] Agent identity: a workload identity bound to the read roles and `submit_action_request` only, as PB-08 sets out
 - [ ] Traces: tool calls, gate decisions, approvals, post-check results, and rollbacks, as PB-09 sets out
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Safety gets its own pinned revision and no tool-calling flags. The `gemma4` parser needs the tool-call smoke test first.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Safety gets its own pinned revision and no tool-calling flags. The `muse_glimmer` parser doesn't enforce a required `tool_choice`. The Reranker needs `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets)).
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -432,13 +435,13 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Gap | What you add | Source |
 |---|---|---|
 | Taxonomy | Labelled past upgrade failures in your six failure classes, to retrain the Classification head, because its shipped classes come from the synthetic TeleLogs dataset | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
-| Golden set | Recorded past upgrades with outcomes your SMEs confirmed, replayed on stateful mocks and scored with the PB-02 false-ACT method, because the card asks you to validate on your own human-labelled data | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit#limitations-and-responsible-use) |
-| Gate labels | A gate set of past upgrades your approvers labelled, weighted toward non-ACT cases, because the Decision slot turns label probabilities into decisions through thresholds you set | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| Golden set | Recorded past upgrades with outcomes your SMEs confirmed, replayed on stateful mocks and scored with the PB-02 false-ACT method, because the card says not to assume its probabilities are calibrated for your workload | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| Gate labels | A gate set of past upgrades your approvers labelled, weighted toward non-ACT cases, because the Decision slot turns label probabilities into decisions through a confidence floor you calibrate | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
 | Tool contracts | A pinned contract for each read tool, with job access through the MCP Server for AAP in read-only mode, GitOps drift from the reconciliation status, and configuration checks against YANG modules | [MCP Server for AAP overview](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/extend-con_about_ansible_mcp_server); [About Red Hat OpenShift GitOps](https://docs.redhat.com/en/documentation/red_hat_openshift_gitops/1.19/html/understanding_openshift_gitops/about-redhat-openshift-gitops); [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950) |
-| Corpus | Vendor release notes, upgrade guides, MOPs, and past upgrade outcomes in retrieval, each with a usage-rights entry, because the card's training leaves out vendor and operator configuration documents | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
+| Corpus | Vendor release notes, upgrade guides, MOPs, and past upgrade outcomes in retrieval, each with a usage-rights entry, because the Embedding card publishes no retrieval results, so you measure recall on your own corpus | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
 | Agent job access | The names of the job-status tools the agent's role may call on the MCP Server for AAP, with job output and job-event tools denied at the gateway | [MCP Server for AAP overview](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/extend-con_about_ansible_mcp_server) |
 | Rollback in a deny window | A lab test with a deny window active: the rollback job turns on the manual-sync override, syncs the revert, restores the override in an always step, and an alert fires if the override stays on | [Argo CD sync windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/) |
-| Language scope | Tests in every language your release notes and change records use, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your release notes and change records use, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -467,7 +470,7 @@ Each action request passes the [decision gate](../../../architecture/decision-ga
 | Ceiling for low-risk writes | The highest outcome for reversible changes such as a patch | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for changes that are hard to reverse or affect many customers | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): keep it at REVIEW until the risk owner signs off on canary evidence |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): check approval times and overrides per class in the trace |
-| Label-mass floor | The lowest label mass at which the gate trusts the readout | Platform team, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): measure label mass on the operator gate set and set the floor below normal readouts |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 | Non-inferiority margin | The largest drop against the incumbent that still counts as no worse | Risk owner | Run candidate and incumbent on identical items and set the margin from the run-to-run noise |
 
 This page gives no default values. Each owner sets the value with SME review and versions it with the policy that `policy_version` names.
@@ -487,12 +490,12 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | # | Claim | Basis | Source |
 |---|---|---|---|
 | 1 | At Level 3 the system also shares analysis and decision, and levels apply to selected scenarios | project documentation | [TM Forum Autonomous Networks whitepaper](https://www.tmforum.org/wp-content/uploads/2019/05/22553-Autonomous-Networks-whitepaper.pdf) |
-| 2 | The 31B training mixture holds general tool-calling examples but no telecom-specific MCP or tool-calling examples | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 3 | The 31B has not been evaluated for closed-loop completion of operational telecom tasks, and needs task-specific evaluation with outcome-based scoring before any non-supervised use | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 4 | The 31B training leaves out vendor command and configuration guides, operator configuration records, and change-approval tooling | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 5 | OTel 2.0 targets English, and all quality claims in the 31B card are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
-| 6 | The Decision model reads decisions from label probabilities and uses them for confidence thresholds and routing, on vLLM 0.26 or 0.30 on ROCm or CUDA; its recipe starts a server with no authentication | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
-| 7 | The Decision evaluation covers English text only; validate on your own human-labelled data, don't assume calibrated probabilities, and keep human review for consequential decisions | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit#limitations-and-responsible-use) |
+| 2 | The large LLM is trained on telecom tool calls, no tool-calling or closed-loop evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 4 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M) |
+| 5 | The Reranker is a cross-encoder that returns one relevance score per query and passage pair, and publishes no evaluation results yet | model card | [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
+| 6 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence, needs about 52 GB on one GPU, and starts an unauthenticated server; don't assume its probabilities are calibrated, and keep human review for consequential decisions | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 7 | Decision 2.0, kept on the 48 GB setups, reads decisions from label probabilities on vLLM 0.26 or 0.30 on ROCm or CUDA; its recipe starts a server with no authentication | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 | 8 | The Classification model has a classification head over eight root-cause classes, trained on the synthetic TeleLogs dataset for 5G root cause analysis | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 9 | In the default read-only access level, the MCP Server for AAP lets the agent retrieve data such as logs and inventory, but not launch jobs or modify configurations | Red Hat guidance | [MCP Server for AAP overview](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/extend-con_about_ansible_mcp_server) |
 | 10 | OpenShift GitOps compares the specified state of configurations in Git with their live state on the cluster, and reports configurations that deviate | Red Hat guidance | [About Red Hat OpenShift GitOps](https://docs.redhat.com/en/documentation/red_hat_openshift_gitops/1.19/html/understanding_openshift_gitops/about-redhat-openshift-gitops) |
@@ -510,18 +513,18 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 Apply these settings in order.
 
-1. Pin the current checkpoint for each slot (2.0 for the LLM and Decision slots) through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and licence chain in the model registry.
-2. Deploy the slots with the flags from What you need, run the tool-call smoke test, and connect the read tools behind the gateway.
+1. Pin the current checkpoint for each slot (the generation the slots table names) through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and licence chain in the model registry.
+2. Deploy the slots with the flags from What you need, run the tool-call smoke test, a fixed-input output check, and the Decision golden vectors, and connect the read tools behind the gateway.
 3. Load the capability register, with every minor and major upgrade as `write_high`, and the Governance parameters, with every class at the shadow stage.
 4. Run PB-02 operator offline acceptance on replayed past upgrades with stateful mocks, trajectory checks, and the false-ACT method, then promote through the PB-06 stage register.
-5. Swap: take OTel 2.5 through intake for its tool calling once its model cards are published, and re-run the ladder in paired runs on identical items against the Non-inferiority margin.
+5. Swap: take each new OTel revision through intake, and re-run the ladder in paired runs on identical items against the Non-inferiority margin.
 
 | Check | PB-02 gate or parameter |
 |---|---|
 | ACT labels on upgrades whose ground truth is not ACT stay within budget | Decision false-ACT budget |
 | Shadow outcomes match what people did on past upgrades | Shadow agreement floor |
 | Only listed change classes ever reach ACT | Change types eligible for ACT |
-| Gate label mass stays over the floor, and a weak post-check label falls back to rollback | Label-mass floor |
+| Gate confidence stays at or above the floor, and a weak post-check label falls back to rollback | Confidence floor |
 | Each replayed upgrade passes the trajectory checks, such as no unnecessary writes and a post-check after every upgrade | [Trajectory checks](../../../platform/evaluation-acceptance/README.md#trajectory-checks) |
 | A candidate checkpoint is no worse than the pinned baseline on identical items | Non-inferiority margin |
 | Raise the ceiling to ACT only after offline replay meets the false-ACT budget | [False-ACT method](../../../platform/evaluation-acceptance/README.md#false-act-method) |
@@ -532,4 +535,4 @@ Apply these settings in order.
 
 ## Limitations
 
-- The 2.0 baseline is yours to record; the 31B card says closed-loop work hasn't been evaluated.
+- No evaluation results are published apart from the SFT card's GSM8K result: "GSM8K accuracy is 4.8 points below the base model."

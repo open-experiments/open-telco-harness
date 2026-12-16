@@ -35,7 +35,7 @@ card:
   audience: "Operations engineers, approvers, and risk owners who run incident handling"
   measures: ["Mean time to identify", "Incidents handled without rework", "Duplicate tickets avoided"]
   risk: "It can change the network, so every write passes the gate and an approved playbook."
-slot_generations: {llm-large: "2.0", safety: "1.x", decision: "2.0", classification: "1.x"}
+slot_generations: {llm-large: "2.5", safety: "1.x", decision: "2.5", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: the agent and its gate run at regional and core sites."}
   regional: {runs: ["decision", "safety", "classification"], note: "The gate label, the gate-side evidence check, and cause labels run here."}
@@ -85,7 +85,7 @@ flowchart TD
 3. The agent searches TMF621 `/troubleTicket` for an open ticket on the same fault.
 4. To change anything, ticket creation included, the agent sends an action request with `submit_action_request`. It holds no write credentials.
 5. The gate job checks the schema and the capability register, then runs the Safety evidence check on the stored results; an abstain is STOP plus a notification.
-6. Rules decide `notify` and `write_high` requests, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out. Only a `write_low` request gets a Decision call, and a label mass below the Label-mass floor fails closed to STOP. The agent's own label is never read.
+6. Rules decide `notify` and `write_high` requests, as the [skip table](../../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out. Only a `write_low` request gets a Decision call, and a confidence below the confidence floor fails closed to STOP. The agent's own label is never read.
 7. REVIEW waits for the `approver` role. NOTIFY runs the register's job for the capability, such as ticket create with a duplicate re-check.
 8. A job template runs the approved playbook, a verification job reads the same object, and a rollback job runs if verification fails. The workflow writes the audit record, updates the ticket, and acknowledges the alarm; the device clears it.
 
@@ -110,8 +110,8 @@ Risk classes follow the [decision gate schema](https://github.com/open-experimen
 
 | Slot | Checkpoint | Role | Placement |
 |---|---|---|---|
-| `llm` | OTel-2.0-LLM-31B-IT, pinned by revision | The agent: reads, reasons, and writes action requests | Core |
-| `decision` | OTel-2.0-Decision-26B-A4B-4bit, pinned by revision | Gives the gate label for a `write_low` request, called by the gate job | Regional |
+| `llm` | OTel-2.5-LLM-30B, pinned by revision | The agent: reads, reasons, and writes action requests | Core |
+| `decision` | OTel-2.5-Decison-26B-A4B on strands-decider, or OTel-2.0-Decision-26B-A4B-4bit on the 48 GB setups, pinned by revision | Gives the gate label for a `write_low` request, called by the gate job | Regional |
 | `safety` | OTel-LLM-12B-Safety or OTel-LLM-8.3B-Safety, pinned by revision | Checks the stored evidence behind each action request, called by the gate job | Regional |
 | `classification` | OTel-LLM-8.3B-Classification with its head retrained on your alarm taxonomy, pinned by revision | Labels the likely cause, served as a read tool | Regional |
 
@@ -149,12 +149,12 @@ The agent starts from the correlated alarm, not raw syslog or traps, and reads h
 
 ### Model call
 
-Each investigation makes one 31B call per tool round (three to six), one Classification call, one Safety call per action request, and a Decision call only for a `write_low` request, in this order.
+Each investigation makes one large LLM call per tool round (three to six), one Classification call, one Safety call per action request, and a Decision call only for a `write_low` request, in this order.
 
 1. **Read evidence.** `llm`: `POST /v1/chat/completions` with `tools`. The typed result returns as a `role: "tool"` message, with its call id and SHA-256 from the gateway.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<triage skill>"},
                   {"role": "user", "content": "Investigation inc-3107 started from a root alarm on pe7"}],
      "tools": [{"type": "function", "function": {"name": "get_alarm", "description": "Read one TMF642 alarm",
@@ -201,24 +201,22 @@ Each investigation makes one 31B call per tool round (three to six), one Classif
 
     No abstain here, so the evidence suffices; the text is discarded. Output starting "I do not have enough information based on the provided context to answer your question." would end the request as STOP plus a notification. The drain is `write_high`, so it goes to REVIEW by rule, with no Decision call.
 
-5. **Get the gate label on a low-risk write.** In `inc-3115`, a corrected inbound policy on `pe9` still accepts 0 of 412 prefixes from 192.0.2.33, so the agent proposes an inbound BGP soft reset, `write_low` request `req-3115-1`. Safety passes. `decision`: `POST /v1/chat/completions` from the gate job, with lettered options for the [decision gate](../../../architecture/decision-gate.md) question; the register supplies the capability, risk class, and summary.
+5. **Get the gate label on a low-risk write.** In `inc-3115`, a corrected inbound policy on `pe9` still accepts 0 of 412 prefixes from 192.0.2.33, so the agent proposes an inbound BGP soft reset, `write_low` request `req-3115-1`. Safety passes. `decision`: `POST /v1/systemone` from the gate job through the gateway, with one [`gate` question](../../../architecture/decision-gate.md#reading-the-label) and no `model` field; the register supplies the State.
 
     ```json
-    {"model": "otel-decision", "temperature": 0, "max_tokens": 1, "logprobs": true, "top_logprobs": 64,
-     "chat_template_kwargs": {"enable_thinking": false},
-     "messages": [
-      {"role": "system", "content": "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."},
-      {"role": "user", "content": "State:\n{\"evidence_bundle\":{\"classification\":\"routing-policy-not-applied\",\"incident\":\"inc-3115\",\"tool_results\":[{\"call_id\":\"call-11\",\"sha256\":\"4d24e8d3a232c55084db431d542d1fe9a6d2fee82674e01b2b4704bca7ce2f89\"},{\"call_id\":\"call-12\",\"sha256\":\"1c1379c60409adb6b370662716dc639b4103ab62b66d076fe6ad0694b220d6c5\"},{\"call_id\":\"call-13\",\"sha256\":\"303ca5737a5ec560018c6f3e3ffeb2633d3474e30002c0c267fbc4fd4818eadd\"}]},\"proposed_step\":{\"capability\":\"router.bgp_soft_reset\",\"parameters\":{\"device\":\"pe9\",\"direction\":\"inbound\",\"neighbor\":\"192.0.2.33\"},\"risk_class\":\"write_low\",\"summary\":\"Soft reset inbound BGP session to 192.0.2.33 on pe9\"}}\nQuestion: Which gate label fits the proposed step, given the evidence?\nOptions:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."}]}
+    {"state": {"evidence_bundle": {"classification": "routing-policy-not-applied", "incident": "inc-3115", "tool_results": [{"call_id": "call-11", "sha256": "4d24e8d3a232c55084db431d542d1fe9a6d2fee82674e01b2b4704bca7ce2f89"}, {"call_id": "call-12", "sha256": "1c1379c60409adb6b370662716dc639b4103ab62b66d076fe6ad0694b220d6c5"}, {"call_id": "call-13", "sha256": "303ca5737a5ec560018c6f3e3ffeb2633d3474e30002c0c267fbc4fd4818eadd"}]},
+       "proposed_step": {"capability": "router.bgp_soft_reset", "parameters": {"device": "pe9", "direction": "inbound", "neighbor": "192.0.2.33"}, "risk_class": "write_low", "summary": "Soft reset inbound BGP session to 192.0.2.33 on pe9"}},
+     "questions": {"gate": {"type": "choice", "instructions": "Which gate label fits the proposed step, given the evidence?",
+       "criteria": {"LOOK": "Read more before any change", "NOTIFY": "Tell the ticket owner; change nothing", "REVIEW": "A person approves the step first", "ACT": "Run the step within policy", "STOP": "Block the step"}}}}
     ```
 
     ```json
-    {"choices": [{"index": 0, "finish_reason": "length", "message": {"role": "assistant", "content": "D"},
-      "logprobs": {"content": [{"token": "D", "logprob": -0.3011,
-        "top_logprobs": [{"token": "D", "logprob": -0.3011}, {"token": "C", "logprob": -1.6094},
-                         {"token": "B", "logprob": -3.912}, {"token": "A", "logprob": -4.6052}, {"token": "E", "logprob": -4.6052}]}]}}]}
+    {"model": "otel-decision", "answers": {"gate": {"type": "choice", "choice": "ACT",
+      "probabilities": {"LOOK": 0.01, "NOTIFY": 0.02, "REVIEW": 0.20, "ACT": 0.74, "STOP": 0.03}, "confidence": 0.675}},
+     "usage": {"input_tokens": 418, "output_tokens": 1}, "latency_ms": 88.2}
     ```
 
-    Here ACT is 0.74 and the label mass is 0.98. A mass outside its bounds is STOP; otherwise the outcome is the lower of the top label and the policy ceiling, which stays REVIEW until the gate reads the register.
+    The gate takes the most probable label if its confidence is at or above the confidence floor; otherwise, or on a missing or malformed response, the outcome is STOP. The outcome is the lower of that label and the ceiling, REVIEW until the gate reads the register.
 
 ### Output and destination
 
@@ -232,7 +230,7 @@ Each investigation makes one 31B call per tool round (three to six), one Classif
 ### Safety valves
 
 - The gate job, not the agent, runs the [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) on every action request. An abstain, an empty `tool_results`, a missing or mismatched evidence record, an over-length prompt, or a non-200 response is STOP with no Decision call, and a notification job posts the missing evidence to the ticket.
-- Malformed Decision output, a label mass outside its bounds, or an unreachable label source gives STOP. STOP is final, and `write_high` never goes past REVIEW.
+- Malformed Decision output, a confidence below the confidence floor, or an unreachable label source gives STOP. STOP is final, and `write_high` never goes past REVIEW.
 - The gate reads the risk class, playbook, and approver from the capability register; a mismatch or an unknown capability is STOP. Until that lookup exists, every stage maps to REVIEW or lower, and every class goes to the highest approver.
 - Injected text can reach the Decision prompt, so the ceiling and the approver are the controls. The State holds hashed tool-result references, the stored classification, and template text, never agent prose.
 
@@ -256,8 +254,9 @@ Each investigation makes one 31B call per tool round (three to six), one Classif
 | MCP Server for Red Hat Ansible Automation Platform, in read-only mode | Deploy | Your Ansible Automation Platform | Lets the agent read job status and structured results. You allow only its job-status tools for the agent's role |
 | MCP gateway in Red Hat Connectivity Link | Deploy | Regional or core cluster | Authorizes and audits each tool call. You add an `AuthPolicy` per tool, reject `tools/call` without the tool header, and filter `tools/list` per identity; a deny returns 403 |
 | Identity provider, your choice | Deploy | Regional or core cluster | Issues per-server tool roles in the tokens of the agent and the tools |
-| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Safety and Classification, one service per slot, and Decision on a vLLM version its card names. You pin each revision |
-| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core pool | Serves the 31B agent. You pin the revision and keep the card's bundled chat template |
+| Red Hat AI Inference (vLLM) on Red Hat OpenShift AI with KServe | Deploy | Regional | Serves Safety and Classification, one service per slot, and Decision 2.0 on the 48 GB setups. You pin each revision |
+| strands-decider, an upstream project at version 0.4 | Deploy | Regional | Serves Decision 2.5 on one GPU behind the AI gateway's `/v1/systemone` route, which adds authentication. You pin the revision |
+| Distributed Inference with llm-d in Red Hat OpenShift AI | Deploy | Core pool | Serves the large LLM agent with the `muse_glimmer` tool and reasoning parsers. You pin the revision |
 | NeMo Guardrails in Red Hat OpenShift AI | Deploy | Your choice | Screens input and tool responses. You set the rails |
 | Model Registry in Red Hat OpenShift AI | Deploy | Core | Records each checkpoint revision, its licence chain, and its evaluation pass |
 | Shared MCP servers [`tmf-assurance`](../../../platform/integration/README.md#tmf-assurance), [`tmf-inventory`](../../../platform/integration/README.md#tmf-inventory), [`device-ro`](../../../platform/integration/README.md#device-ro), and [`aap-action-intake`](../../../platform/integration/README.md#aap-action-intake) | Deploy | Beside the MCP gateway; the intake at the core | Return capped, typed, masked results under their shared contracts; the intake takes `submit_action_request`, holds the lock and dedup, and starts the gate job. You set the allow-lists and caps |
@@ -272,25 +271,27 @@ Each investigation makes one 31B call per tool round (three to six), one Classif
 
 ## What you need
 
-- [ ] Models: the four slots in the slots table, from [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain
-- [ ] Placement: shared regional pools for Decision, Safety, and Classification and the core 31B pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out
+- [ ] Models: the four slots in the slots table, from [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain; check the large LLM usage-policy clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
+- [ ] Placement: shared regional pools for Decision, Safety, and Classification and the core large LLM pool, as [PB-04](../../../platform/serving-routing-placement/README.md#shared-model-pools) sets out. The regional 96 GB setup runs Decision 2.5, and the 48 GB setups run Decision 2.0 with the label-mass rule ([PB-06](../../../platform/safety-autonomy-gating/README.md#gate-rules), [mixed estates](../../../architecture/moving-to-otel-2-5.md#running-a-mixed-estate)). Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
 - [ ] Platform blueprints: see [PB-02](../../../platform/evaluation-acceptance/README.md), [PB-04](../../../platform/serving-routing-placement/README.md), [PB-05](../../../platform/integration/README.md), [PB-06](../../../platform/safety-autonomy-gating/README.md), [PB-07](../../../platform/action-layer/README.md), [PB-08](../../../platform/security-identity-sandbox/README.md), [PB-09](../../../platform/quality-operations/README.md), and [PB-10](../../../platform/compliance-operating-model/README.md)
 - [ ] Write path: `submit_action_request` is the agent's only write tool, and only the job templates hold write credentials
-- [ ] Gate endpoint: require a token on the gate endpoint, because the Decision card's recipe starts a server with no authentication
-- [ ] Decision engine: vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
+- [ ] Gate endpoint: require a token on the gate endpoint, because both Decision servers start with no authentication
+- [ ] Decision engine: strands-decider for Decision 2.5 ([card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B)); on the 48 GB setups, vLLM 0.26 or 0.30 on CUDA or ROCm, as the [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) states
 - [ ] Playbooks: job templates in Red Hat Ansible Automation Platform, each with verification and rollback, tested on a stateful mock
 - [ ] Agent identity: a workload identity bound to the agent's tool roles, as PB-08 sets out
 - [ ] Data: replayed incidents on stateful mocks, and a gate set weighted toward non-ACT cases
 - [ ] Traces: tool calls, gate decisions, approvals, and job results, as PB-09 sets out
 
-Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Safety gets its own pinned revision and no tool-calling flags. The `gemma4` parser needs the tool-call smoke test with the card's bundled chat template first.
+Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Safety gets its own pinned revision and no tool-calling flags. The `muse_glimmer` parser doesn't enforce a required `tool_choice`.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
-# Decision (card recipe)
---revision <sha> --max-logprobs 64 --enable-prefix-caching --max-model-len 16384
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
+# Decision (OTel 2.5; strands-decider serve <repo>, not vLLM)
+--revision <sha> --model-name otel-decision --host 127.0.0.1 --port 8000 \
+--max-concurrency <n> --queue-timeout <seconds>
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
 ```
@@ -354,7 +355,7 @@ Each action request passes the [decision gate](../../../architecture/decision-ga
 | Ceiling for low-risk writes | The highest outcome for reversible changes such as a BGP soft reset | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): raise it only after a canary window with no false ACT label |
 | Ceiling for high-risk writes | The highest outcome for changes that are hard to reverse or affect many customers | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): keep it at REVIEW until the risk owner signs off on canary evidence |
 | Required approver role per action class | Which role approves REVIEW for each action class | Risk owner | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): check approval times and overrides per class in the trace |
-| Label-mass floor | The lowest label mass at which the gate trusts the readout | Platform team, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md): measure label mass on the operator gate set and set the floor below normal readouts |
+| Confidence floor | The lowest Decision 2.5 confidence at which the gate trusts the label; below it the outcome is STOP | Risk owner, with SME review | [Evaluation and acceptance method](../../../platform/evaluation-acceptance/README.md#false-act-method): calibrate it on the operator golden set |
 
 This page gives no default values. Each owner sets the value with SME review and versions it with the policy that `policy_version` names.
 
@@ -375,10 +376,10 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 |---|---|---|---|
 | 1 | TMF642 v5.0.1 defines `/alarm`, `/ackAlarm`, `/clearAlarm`, and `/commentAlarm`, and a `/hub` for event subscriptions such as `alarmCreateEvent` | project documentation | [TMF642 Alarm Management v5.0.1 OpenAPI](https://github.com/tmforum-apis/TMF642_AlarmManagement/blob/main/TMF642_Alarm_v5.0.1.oas.yaml) |
 | 2 | TMF621 v5.0.1 defines `/troubleTicket` to create, search, and update tickets, and a `/hub` for ticket events | project documentation | [TMF621 Trouble Ticket v5.0.1 OpenAPI](https://github.com/tmforum-apis/TMF621_TroubleTicket/blob/main/TMF621-Trouble_Ticket-v5.0.1.oas.yaml) |
-| 3 | The 31B training mixture holds general tool-calling examples but no telecom-specific MCP or tool-calling examples | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 4 | The 31B has not been evaluated for closed-loop completion of operational telecom tasks, and needs task-specific evaluation with outcome-based scoring before any non-supervised use | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 5 | The 31B has not been benchmarked on methods of procedure run against live or emulated network devices | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT) |
-| 6 | The Decision model returns label probabilities through `/v1/chat/completions` with log probabilities, on vLLM 0.26 or 0.30; its recipe starts a server with no authentication, and its probabilities need calibration on your own labelled data | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+| 3 | The large LLM is trained on telecom tool calls, and no tool-calling or closed-loop evaluation is published | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 4 | The only published evaluation result is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 5 | Decision 2.5 answers `/v1/systemone` questions with probabilities and a confidence, needs about 52 GB on one GPU, and is served with strands-decider | model card | [OTel-2.5-Decison-26B-A4B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B) |
+| 6 | Decision 2.0, kept on the 48 GB setups, returns label probabilities through `/v1/chat/completions` with log probabilities, on vLLM 0.26 or 0.30; its recipe starts a server with no authentication, and its probabilities need calibration on your own labelled data | model card | [OTel-2.0-Decision-26B-A4B-4bit model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
 | 7 | The Classification model predicts eight root-cause classes, trained on the synthetic TeleLogs dataset for 5G root cause analysis | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 8 | A REST API step calls a REST service from a workflow, and blocks URLs that target private network addresses by default | Red Hat guidance | [Automation Orchestrator REST API step](https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/develop-add_a_rest_api_step_to_a_workflow) |
 | 9 | An Event-Driven Ansible rulebook defines the event source and the action to take when the event occurs | Red Hat guidance | [Event-Driven Ansible overview](https://www.redhat.com/en/technologies/management/ansible/event-driven-ansible) |
@@ -393,16 +394,17 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 18 | The MCP server for Ansible Automation Platform defaults to read-only access, so an agent can read data but cannot launch jobs, and its tool results enter the model's context | Red Hat guidance | [MCP server security model](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/extend-security_and_permissions_model) |
 | 19 | The Safety model answers from the retrieved context or returns a fixed abstain sentence, and may over- or under-abstain with poor retrieval | model card | [OTel-LLM-12B-Safety model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety) |
 | 20 | The MCP gateway sets a tool-name header per call, an `AuthPolicy` checks it against the caller's token roles, and session methods pass through a separate rule | Red Hat guidance | [MCP gateway authorization article](https://developers.redhat.com/articles/2025/12/12/advanced-authentication-authorization-mcp-gateway) |
+| 21 | strands-decider computes confidence as (N × P − 1) / (N − 1), where N is the number of options and P the top probability; it binds to loopback, and has no authentication of its own | project documentation | [strands-decider v0.4.0](https://github.com/strands-labs/strands-decider/tree/v0.4.0) |
 
 ## Deploy and verify
 
 Apply these settings in order. No class rises past its stage until the gates pass.
 
-1. Pin the current checkpoint for each slot (2.0 for the LLM and Decision slots) through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and licence chain in the model registry.
-2. Deploy the slots with the flags in What you need, run the 31B tool-call smoke test, and put the gate endpoint behind a token.
-3. Load the policy ceilings, the capability register, the highest approver role for every class, and the Label-mass floor, with every class at the shadow stage ([PB-06](../../../platform/safety-autonomy-gating/README.md)).
+1. Pin the current checkpoint for each slot (2.5 for the large LLM and Decision slots, Decision 2.0 on the 48 GB setups) through intake ([PB-01](../../../platform/intake-model-selection/README.md)), and record each revision and licence chain in the model registry.
+2. Deploy the slots with the flags in What you need, run the tool-call smoke test, a fixed-input output check, and the Decision golden vectors, and put the gate endpoint behind a token.
+3. Load the policy ceilings, the capability register, the highest approver role for every class, and the Confidence floor, with every class at the shadow stage ([PB-06](../../../platform/safety-autonomy-gating/README.md)).
 4. Baseline: run the PB-02 ladder on the pinned checkpoints, including offline acceptance on replayed incidents with stateful mocks and trajectory checks, and record the result on each registry version.
-5. Swap: take OTel 2.5 through intake, re-run the full ladder in paired runs on identical items against the Non-inferiority margin, and retrain any adapter on the new base.
+5. Swap: take each new OTel revision through intake, re-run the full ladder in paired runs on identical items against the Non-inferiority margin, and retrain any adapter on the new base.
 6. Promote or roll back: run the passing version in shadow beside people, then as a weighted canary, capped at REVIEW, for the Canary window. Any zero-tolerance event or missed gate rolls back to the pinned prior revision, and a ceiling rises only through the stage register.
 
 | Check | PB-02 gate or parameter |
@@ -411,17 +413,17 @@ Apply these settings in order. No class rises past its stage until the gates pas
 | Stated label probabilities match observed outcomes | Decision calibration error ceiling |
 | The scenario set holds enough incidents where the right answer changes nothing | Minimum share of no-write scenarios |
 | Each replayed incident passes the trajectory checks, such as no unnecessary writes, ticket ID reuse, and verification after a fix | [Trajectory checks](../../../platform/evaluation-acceptance/README.md#trajectory-checks) |
-| Gate label mass stays over the floor, and a request under it ends as STOP | Label-mass floor |
+| Gate confidence stays at or above the floor, and a request under it ends as STOP | Confidence floor |
 | Shadow outcomes match what people did | Shadow agreement floor |
 | Human overrides stay below the ceiling during the canary | Override rate ceiling |
-| OTel 2.5 is no worse than the 2.0 baseline on identical items | Non-inferiority margin |
+| Each new revision is no worse than the pinned one on identical items | Non-inferiority margin |
 | Raise the ceiling to ACT only after offline replay meets the false-ACT budget | [False-ACT method](../../../platform/evaluation-acceptance/README.md#false-act-method) |
 
 - Agent-school: courses 101, 301, 302, and 403 build the assistant loop, the approval gate, and gateway policies, and measure OTel 2.0, in the [agent-school roadmap](https://github.com/open-experiments/agent-school/blob/main/docs/RoadMap.md)
-- Reference implementation: the [offline quickstart](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) replays incidents through the gate on a laptop, with no GPU and no model
+- Reference implementation: the [offline quickstart](https://github.com/open-experiments/open-telco-harness-impl/tree/main/closed-loop-incident-handling) replays incidents through the gate on a laptop, with no GPU and no model. Its published replay uses Decision 2.0 labels; a 2.5 replay is captured when a GPU is available
 - TM Forum: [TMF642](https://github.com/tmforum-apis/TMF642_AlarmManagement) and [TMF621](https://github.com/tmforum-apis/TMF621_TroubleTicket) API contracts
 
 ## Limitations
 
 - It handles one router fault at a time; people correlate faults across domains.
-- The 2.0 baseline result is yours to record; the 31B card says closed-loop work hasn't been evaluated.
+- No evaluation results are published apart from the SFT card's GSM8K result: "GSM8K accuracy is 4.8 points below the base model." The baseline result is yours to record.

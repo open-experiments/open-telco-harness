@@ -536,6 +536,10 @@ from tools.tests.test_frontmatter_checks import (  # noqa: E402
 
 GENERATIONS = {"llm-large": "2.0", "llm-small": "1.x", "decision": "2.0", "safety": "1.x",
                "classification": "1.x", "embedding": "1.x", "reranker": "1.x"}  # fmt: skip
+# The generations a catalog page may declare per role while pages move to 2.5.
+PAGE_GENERATIONS = {"llm-large": {"2.0", "2.5"}, "llm-small": {"1.x"}, "decision": {"2.0", "2.5"},
+                    "safety": {"1.x"}, "classification": {"1.x"}, "embedding": {"1.x", "2.5"},
+                    "reranker": {"1.x", "2.5"}}  # fmt: skip
 LLM_REQUEST = {"model": "otel-llm", "messages": [{"role": "user", "content": "Triage wid-0001"}]}
 SMALL_REQUEST = {"model": "otel-llm-small", "temperature": 0, "messages": [{"role": "user", "content": "Summarise wid-0001"}]}
 
@@ -943,7 +947,7 @@ def test_pages_declare_generations(path):
     for role, gen in gens.items():
         c = sc.contract(f"{role}@{gen}")
         assert c is not None and c.get("status") == "in-use", f"{_slug(path)}: {role}@{gen}"
-        assert gen == GENERATIONS[role], f"{_slug(path)}: {role}@{gen}"
+        assert gen in PAGE_GENERATIONS[role], f"{_slug(path)}: {role}@{gen}"
 
 
 @PAGES

@@ -353,7 +353,7 @@ def slot_cell_role(slot_cell, checkpoint_cell):
         return slot
     if "small" in slot_cell:
         return "llm-small"
-    if "large" in slot_cell or "31B" in checkpoint_cell:
+    if "large" in slot_cell or "31B" in checkpoint_cell or "OTel-2.5-LLM-" in checkpoint_cell:
         return "llm-large"
     return "llm-small"
 

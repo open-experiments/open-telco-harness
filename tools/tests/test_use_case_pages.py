@@ -320,6 +320,18 @@ SLOT_BLOCK = {
     "reranker": "# Reranker",
     "embedding": "# Embedding",
 }
+# The large LLM's OTel 2.5 block has its own header prefix.
+SLOT_BLOCK_25 = {"llm": "# Large LLM"}
+# otel_slots name -> the slot_generations role whose generation picks the block.
+SLOT_ROLE = {"llm": "llm-large", "decision": "decision", "reranker": "reranker", "embedding": "embedding"}
+GEN_25_HEADER = "(OTel 2.5"
+
+
+def flag_block_candidates(slot: str, generations: dict, blocks) -> list[str]:
+    """PB-04 flag block headers for a slot at the page's declared generation for it."""
+    on_25 = str((generations or {}).get(SLOT_ROLE.get(slot, ""), "")) == "2.5"
+    prefix = SLOT_BLOCK_25.get(slot, SLOT_BLOCK[slot]) if on_25 else SLOT_BLOCK[slot]
+    return [h for h in blocks if h.startswith(prefix) and (GEN_25_HEADER in h) == on_25]
 PB_SLUG = {pb: slug for slug, pb in EXPECTED_PLATFORM_PAGES.items()}
 PLATFORM_LINK = re.compile(r"\.\./\.\./\.\./platform/([a-z0-9-]+)/README\.md")
 EVALUATION_LINK = "../../../platform/evaluation-acceptance/README.md"
@@ -1266,14 +1278,15 @@ def test_sync_local_params_are_well_formed():
 def test_sync_flags_match_serving_page(path):
     code = page_code(path)
     blocks = pb04_flag_blocks()
-    for slot in (front_matter(path) or {}).get("otel_slots", []):
-        prefix = SLOT_BLOCK.get(slot)
-        if not prefix:
+    fm = front_matter(path) or {}
+    generations = fm.get("slot_generations") or {}
+    for slot in fm.get("otel_slots", []):
+        if slot not in SLOT_BLOCK:
             continue
-        candidates = [h for h in blocks if h.startswith(prefix)]
+        candidates = flag_block_candidates(slot, generations, blocks)
         copied = [h for h in candidates if h in code and all(line in code for line in blocks[h])]
         assert copied, (slot, candidates)
-        if slot == "embedding":
+        if slot == "embedding" and str(generations.get("embedding")) != "2.5":
             want = embedding_blocks_for(path, candidates)
             assert set(want) <= set(copied), (slot, want)
 
@@ -1454,14 +1467,17 @@ def test_shared_slots_table(path):
     table = table_with_header(path, "How it works", SLOTS_HEADER)
     assert len(table) > 1, path
     col = table[0].index("Checkpoint")
+    generations = (front_matter(path) or {}).get("slot_generations") or {}
     slots = set()
     for row in table[1:]:
         assert row[col].endswith(", pinned by revision"), row
         m = SLOT_CELL.match(row[0])
         assert m, row[0]
         slots.add(m.group(1))
+        # A slot declared at 2.5 names its 2.5 checkpoint; any other slot names none.
+        on_25 = str(generations.get(SLOT_ROLE.get(m.group(1), m.group(1)), "")) == "2.5"
+        assert bool(re.search(r"OTel-2\.5-", row[col])) == on_25, row
     assert slots == set((front_matter(path) or {}).get("otel_slots", [])), slots
-    assert not re.search(r"OTel-2\.5|2\.5-", "\n".join(" | ".join(r) for r in table))
 
 
 def test_shared_four_flagships():
@@ -1614,17 +1630,18 @@ def test_closed_loop_swap_procedure():
         assert term in joined, term
     assert "pinned 2.0 revision" not in joined
     pin = _ordered_steps(section_text(CLOSED_LOOP, "Deploy and verify"))[0]
-    assert "2.0 for the LLM and Decision slots" in pin, pin
+    assert "2.5 for the large LLM and Decision slots" in pin, pin
+    assert "Decision 2.0 on the 48 GB setups" in pin, pin
     stripped = re.sub(r"\b2\.[05]\b|PB-\d{2}|TMF\d{3}|Level \d", "", joined)
     assert not re.search(r"\d", stripped), stripped
 
 
-def test_closed_loop_no_2_0_loop_claim():
-    claim = re.compile(r"(?i)\b2\.0\b[^.]*\b(runs|handles|closes|completes) the loop")
+def test_closed_loop_no_loop_claim():
+    claim = re.compile(r"(?i)\b2\.[05]\b[^.]*\b(runs|handles|closes|completes) the loop")
     assert [s for s in _sentences(body(CLOSED_LOOP)) if claim.search(s)] == []
     table = tables(sections(body(CLOSED_LOOP)).get("Sources", []))[0]
     claim_col, basis, source = (table[0].index(c) for c in ("Claim", "Basis", "Source"))
-    rows = [r for r in table[1:] if r[basis] == "model card" and "OTel-2.0-LLM-31B-IT" in r[source]]
+    rows = [r for r in table[1:] if r[basis] == "model card" and "OTel-2.5-LLM-30B" in r[source]]
     assert any(re.search(r"(?i)tool[- ]calling|closed[- ]loop", r[claim_col]) for r in rows), rows
 
 
@@ -1646,11 +1663,17 @@ def test_closed_loop_zero_tolerance():
         assert term in text, term
 
 
-def test_closed_loop_gate_endpoint_and_label_mass():
-    assert "Label-mass floor" in body(CLOSED_LOOP)
+def test_closed_loop_gate_endpoint_and_confidence_floor():
+    assert "Confidence floor" in body(CLOSED_LOOP)
     units = _loop_units()
     assert any("fails closed" in u and "STOP" in u for u in units)
     assert any(re.search(r"(?i)\brequire", u) and "token" in u and "gate endpoint" in u for u in units)
+
+
+def test_closed_loop_replay_generation():
+    """The reference implementation's published replay names the Decision generation it uses."""
+    units = [u for u in _loop_units() if "published replay" in u]
+    assert units and all("Decision 2.0" in u for u in units), units
 
 
 def test_closed_loop_example_ids():

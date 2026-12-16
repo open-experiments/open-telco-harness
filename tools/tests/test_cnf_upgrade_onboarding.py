@@ -266,19 +266,20 @@ def test_cnf_harness():
 def test_cnf_slots_table():
     rows = table_rows(h3_text(how(), "Slots and checkpoints"))[1:]
     assert [r[0] for r in rows] == ["`llm`", "`decision`", "`safety`", "`classification`", "`embedding`", "`reranker`"]
+    on_25 = {"`llm`", "`decision`", "`embedding`", "`reranker`"}  # the slots the page declares at 2.5
     for r in rows:
         assert "pinned by revision" in r[1], r
-        assert not VERSION_25.search(r[1]), r
+        assert ("OTel-2.5-" in r[1]) == (r[0] in on_25), r
         assert r[-1] == ("Core" if r[0] == "`llm`" else "Regional"), r
 
 
 def test_cnf_otel25_framing():
+    """The page runs on 2.5 and claims no result the 2.5 cards don't publish."""
     text = _flat(URL.sub("", body(page())))
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text) if VERSION_25.search(s)]
-    assert sentences
-    for s in sentences:
-        assert "intake" in s or "assumes no" in s, s
-    assert any(re.search(r"(?i)tool calling", s) for s in sentences)
+    assert VERSION_25.search(text)
+    assert re.search(r"(?i)no tool-calling[^.|]*evaluation is published", text)
+    assert "GSM8K accuracy is 4.8 points below the base model." in text
+    assert not re.search(r"(?i)\b2\.5\b[^.|]*\b(better|improves?|outperforms?)\b", text)
 
 
 # ---------- rollback design ----------
@@ -366,6 +367,8 @@ def test_cnf_worked_example():
             assert ID_TOKEN.match(token), token
     text = URL.sub("", body(page()))
     for ip in IPV4.findall(text):
+        if ipaddress.ip_address(ip).is_loopback:  # the serving flags bind to loopback
+            continue
         assert any(ipaddress.ip_address(ip) in net for net in DOC_V4), ip
     for ip in IPV6.findall(text):
         assert ipaddress.ip_network(ip if "/" in ip else f"{ip}/128", strict=False).subnet_of(DOC_V6), ip
