@@ -895,7 +895,9 @@ def test_scoped_details_follow_generation(data):
     for uc, setup, batch, state in gpu_states(data):
         o = option(state, "speculative-decoding")
         seen.add(mtp in o["set"])
-    assert True in seen
+    # Data-driven: the drafter shows on some state only while a page still declares the 2.0 large LLM.
+    any_20 = any((front_matter(p).get("slot_generations") or {}).get("llm-large") == "2.0" for p in exported_pages())
+    assert (True in seen) == any_20
 
 
 def test_whole_option_generation_scope():

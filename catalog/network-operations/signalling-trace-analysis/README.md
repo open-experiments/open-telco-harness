@@ -33,7 +33,7 @@ card:
   audience: "Core and RAN operations engineers, trace analysts, and model owners"
   measures: ["Time to find the failing step", "Findings confirmed by an engineer"]
   risk: "A wrong finding could mislead an engineer, so each one cites its message."
-slot_generations: {llm-large: "2.0", embedding: "1.x", reranker: "1.x", safety: "1.x", classification: "1.x"}
+slot_generations: {llm-large: "2.5", embedding: "2.5", reranker: "2.5", safety: "1.x", classification: "1.x"}
 placement:
   far-edge: {runs: [], note: "Not used: trace analysis doesn't need to run at the cell site."}
   regional: {runs: ["embedding", "reranker", "safety", "classification"], note: "Retrieval, the failure label, and the Safety check run here, close to the trace store."}
@@ -56,10 +56,10 @@ Any gain is a target, measured against a shadow-stage baseline.
 ## How it works
 
 1. The engineer names a trace reference and a time window, never a subscriber.
-2. The 31B at the core lists the trace sessions and calls the decode tool on one of them.
+2. The large LLM at the core lists the trace sessions and calls the decode tool on one of them.
 3. The decode tool reads the records from your trace collection entity (TCE) inside its own execution sandbox. It returns typed fields, with handles in place of identifiers.
 4. Classification labels the failure class, and Embedding and Reranker retrieve the 3GPP clause.
-5. The 31B answers with quoted fields, citations, and an explanation. The runtime renders each quote from the stored result.
+5. The large LLM answers with quoted fields, citations, and an explanation. The runtime renders each quote from the stored result.
 6. Safety checks whether that evidence suffices. On an abstain, the engineer gets the quoted fields without the explanation.
 
 ### Worked example: a registration rejected for no slice
@@ -90,12 +90,12 @@ N2 probe captures are not the default: NAS is ciphered after security mode, whil
 
 ### Model call
 
-Each question makes one 31B call per tool round plus the answer turn, one Classification call per decoded failure, one Embedding and one Reranker call per retrieval query, and one Safety call when the answer carries an explanation. No Decision call: the ceiling is inform.
+Each question makes one large LLM call per tool round plus the answer turn, one Classification call per decoded failure, one Embedding and one Reranker call per retrieval query, and one Safety call when the answer carries an explanation. No Decision call: the ceiling is inform.
 
 1. **Decode the trace.** `llm`: `POST /v1/chat/completions`, with `messages`, `tools`, and `tool_choice`. After listing the sessions, the agent decodes one.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "auto",
+    {"model": "otel-llm", "tool_choice": "auto", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "medium"},
      "messages": [{"role": "system", "content": "<trace analysis skill>"},
                   {"role": "user", "content": "Why did registrations fail in trace tr-4471 between 10:00 and 10:15?"}],
      "tools": [{"type": "function", "function": {"name": "decode_trace", "description": "Decode one trace recording session to typed fields",
@@ -121,10 +121,10 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
     {"object": "list", "data": [{"index": 0, "label": "slice-not-allowed", "probs": [0.81, 0.07, 0.04, 0.03, 0.02, 0.01, 0.01, 0.01], "num_classes": 8}]}
     ```
 
-3. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_procedures`.
+3. **Embed the query.** `embedding`: `POST /v1/embeddings`, with `model`, `input`, and `encoding_format`, from `search_procedures`, with the query prefix; clauses are indexed with `title: <title or none> | text: ` ([re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change)).
 
     ```json
-    {"model": "otel-embedding", "input": ["registration reject no network slices available rejected NSSAI"], "encoding_format": "float"}
+    {"model": "otel-embedding", "input": ["task: search result | query: registration reject no network slices available rejected NSSAI"], "encoding_format": "float"}
     ```
 
     ```json
@@ -144,7 +144,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
 5. **Answer.** `llm`: the same messages and results, with `tool_choice` `"none"` and a `response_format` schema of quotes, citations, and an optional explanation.
 
     ```json
-    {"model": "otel-llm", "tool_choice": "none",
+    {"model": "otel-llm", "tool_choice": "none", "max_tokens": 2048, "chat_template_kwargs": {"reasoning_strength": "low"},
      "messages": ["<the messages, tool calls, and tool results so far, unchanged>"],
      "tools": ["<the same tools>"],
      "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object",
@@ -180,7 +180,7 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
 ### Safety valves
 
 - The [Safety evidence check](../../../platform/safety-autonomy-gating/README.md#safety-evidence-check) withholds the explanation on an abstain, an empty output, a non-200 response, a timeout, or a prompt over the trained length.
-- A tool error gives no claim. A malformed answer, or a quote with no stored field, returns the decoded fields only.
+- A tool error gives no claim. A malformed answer, a `finish_reason` other than `stop`, or a quote with no stored field returns the decoded fields only.
 - An identifier scan hit withholds the result and alerts the platform team. The agent holds read tools only.
 
 ### Components and what you build
@@ -202,25 +202,29 @@ Each question makes one 31B call per tool round plus the answer turn, one Classi
 
 ## What you need
 
-- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded
+- [ ] Models: the five slots, chosen from the family in [PB-01](../../../platform/intake-model-selection/README.md), each pinned by revision with its licence chain recorded; check the large LLM and Reranker licence clauses with your legal team ([PB-01](../../../platform/intake-model-selection/README.md#what-the-licences-say))
 - [ ] Platform blueprints: evaluation ([PB-02](../../../platform/evaluation-acceptance/README.md)), adaptation ([PB-03](../../../platform/adaptation/README.md)), serving and routing ([PB-04](../../../platform/serving-routing-placement/README.md)), integration ([PB-05](../../../platform/integration/README.md)), safety gating ([PB-06](../../../platform/safety-autonomy-gating/README.md)), sandboxing ([PB-08](../../../platform/security-identity-sandbox/README.md)), quality operations ([PB-09](../../../platform/quality-operations/README.md)), and compliance ([PB-10](../../../platform/compliance-operating-model/README.md))
 - [ ] Decode tool: page-unique read tools under the deny-unless-allowed rule in [PB-05](../../../platform/integration/README.md#per-tool-authorization); the LLM never sees raw messages
 - [ ] Traces: trace activation templates with the depth and interfaces in Preparation, and past traces labelled by your engineers
 - [ ] Classification head: retrained on your failure taxonomy, as [PB-03](../../../platform/adaptation/README.md) sets out
 - [ ] Placement: the regional site runs Embedding, Reranker, Safety, and Classification in the [shared pools](../../../platform/serving-routing-placement/README.md#shared-model-pools). The core runs the large LLM.
+- [ ] Reranker check: serve it with `--trust-remote-code` at a pinned, reviewed revision ([PB-08](../../../platform/security-identity-sandbox/README.md#identity-and-secrets))
 
 Key flags for each slot, copied from [PB-04](../../../platform/serving-routing-placement/README.md#key-flags-per-slot). Start the Safety slot with its own pinned revision and no tool-calling flags.
 
 ```text
-# LLM 31B (pin the revision; text-only; tool calling)
---revision <sha> --enable-auto-tool-choice --tool-call-parser gemma4 \
---limit-mm-per-prompt '{"image": 0, "audio": 0}'
+# Large LLM (OTel 2.5; pin the revision; text-only; tool calling and reasoning)
+--revision <sha> --max-model-len 16384 --enable-auto-tool-choice \
+--tool-call-parser muse_glimmer --reasoning-parser muse_glimmer \
+--limit-mm-per-prompt '{"image": 0, "video": 0}'
 # Classification (base EssentialAI rnj-1; architecture class Gemma3TextForSequenceClassification)
 --runner pooling --convert classify        # endpoint /classify
-# Reranker (num_labels=1)
---runner pooling --convert classify        # endpoint /rerank
-# Embedding, 0.6B and 8B (Qwen3 base)
---runner pooling --convert embed           # endpoint /v1/embeddings
+# Reranker 1B (OTel 2.5; pin the revision beside --trust-remote-code)
+--runner pooling --revision <sha> --trust-remote-code \
+--chat-template <nemotron-rerank.jinja>    # endpoint /rerank
+# Embedding 740M (OTel 2.5; bf16 on GPU; no --convert)
+--runner pooling --revision <sha> \
+--limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}' # endpoint /v1/embeddings
 ```
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
@@ -256,14 +260,14 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
-| Signalling data | Labelled traces from your network, because the card leaves 5G-core control-plane and inter-NF signalling out of training | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| Message decoding | A decode tool that turns each message into typed fields, because the card's tool-use training holds no telecom tool-calling examples | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
+| Signalling data | Labelled traces from your network, because no evaluation results are published apart from the SFT card's GSM8K result | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| Message decoding | A decode tool that turns each message into typed fields, because the card's tool training covers TM Forum, CAMARA, and 3GPP API tools, and no tool-calling evaluation is published | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 | Failure classes | The Classification head retrained on your failure taxonomy, because the shipped head covers eight synthetic drive-test classes | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | Trace format | The share of your vendor's trace that is standard XML or streamed records, measured as drop counts on a week of lab trace files | [3GPP TS 32.422](https://www.3gpp.org/DynaReport/32422.htm), [3GPP TS 32.423](https://www.3gpp.org/DynaReport/32423.htm) |
 | Trace depth | Whether you activate Maximum depth on the AMF, and whether your vendor's Minimum or Medium record carries the NGAP `Cause`, checked with a lab trace at each depth | [3GPP TS 32.423](https://www.etsi.org/deliver/etsi_ts/132400_132499/132423/19.06.00_60/ts_132423v190600p.pdf) |
 | Masking coverage | A coverage run over lab traces with your data protection officer, null-scheme SUCI cases and emergency registrations included | [3GPP TS 33.501](https://www.etsi.org/deliver/etsi_ts/133500_133599/133501/19.07.00_60/ts_133501v190700p.pdf) |
 | Decoder hardening | A dependency review and fuzzing of the decoders with malformed NAS and NGAP before the shadow stage, because protocol dissectors often need crash fixes | [Wireshark security advisories](https://www.wireshark.org/security/) |
-| Language scope | Tests in every language your engineers read findings in, because the card's quality claims cover English text only | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| Language scope | Tests in every language your engineers read findings in, because the card's evaluation covers English text only | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
 
 ## Governance
 
@@ -289,9 +293,9 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 
 | # | Claim | Basis | Source |
 |---|---|---|---|
-| 1 | The 31B training leaves out 5G-core control-plane and inter-NF signalling data | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#telecommunications-data-not-included-in-training) |
-| 2 | The tool-use training holds general examples only, and agentic use needs an external tool runtime with checked tool schemas | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#tool-use-and-instruction-following) |
-| 3 | The 31B targets English-language use, and all its quality claims are text-only | model card | [OTel-2.0-LLM-31B-IT model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+| 1 | The only published evaluation result for the large LLM is the SFT card's: "GSM8K accuracy is 4.8 points below the base model." | model card | [OTel-2.5-LLM-SFT-Checkpoint model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint) |
+| 2 | The large LLM is trained on telecom tool calls over TM Forum, CAMARA, and 3GPP APIs, no tool-calling evaluation is published, and its evaluation covers English text only | model card | [OTel-2.5-LLM-30B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B) |
+| 3 | The Embedding returns 768-value vectors, uses a query prefix and a document prefix, and publishes no retrieval results yet; the Reranker loads its model code with `--trust-remote-code` | model card | [OTel-2.5-Embedding-740M model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M), [OTel-2.5-Reranker-1B model card](https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B) |
 | 4 | The Classification model's head predicts eight root-cause classes from the synthetic TeleLogs drive-test dataset | model card | [OTel-LLM-8.3B-Classification model card](https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification) |
 | 5 | TS 23.502 specifies the procedures of the 5G System | project documentation | [3GPP TS 23.502](https://www.3gpp.org/DynaReport/23502.htm) |
 | 6 | TS 24.501 specifies the 5GS NAS protocol, TS 38.413 specifies NGAP, and TS 36.413 specifies S1AP | project documentation | [3GPP TS 24.501](https://www.3gpp.org/DynaReport/24501.htm), [3GPP TS 38.413](https://www.3gpp.org/DynaReport/38413.htm), [3GPP TS 36.413](https://www.3gpp.org/DynaReport/36413.htm) |
@@ -310,7 +314,7 @@ Apply these steps in order; nothing goes live before the lab tests pass.
 2. Set the trace activation templates: Maximum depth on the AMF, N1 and N2 only, N12 left out.
 3. Build the decode tool in the execution sandbox, then run the masking coverage run and the decoder fuzzing.
 4. Retrain the Classification head, and compare it with a cause-code rule table on the golden set. If the table does as well, drop the slot and let the table label failures.
-5. Deploy the slots with the flags in What you need, run tool-call and answer-schema smoke tests, then run in shadow beside engineers.
+5. Index the corpus as the [re-index procedure](../../../platform/serving-routing-placement/README.md#re-index-for-the-embedding-change) sets out, deploy the slots with the flags in What you need, run tool-call and answer-schema smoke tests and a fixed-input output check, then run in shadow beside engineers.
 
 | Check | PB-02 gate or parameter |
 |---|---|
@@ -329,4 +333,4 @@ Apply these steps in order; nothing goes live before the lab tests pass.
 - Without Maximum depth on the AMF it sees message names only.
 - Vendor extensions with no schema are dropped, and many drops starve the explanation.
 - Handles with cell ids and times form a location trail, so your data protection officer decides whether cell ids reach a model.
-- The shipped Classification head knows drive-test classes only, and quality claims cover English only.
+- The shipped Classification head knows drive-test classes only, and the cards' evaluation covers English only.
