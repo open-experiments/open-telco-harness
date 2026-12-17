@@ -1063,8 +1063,8 @@ def test_entry_checks_pass_on_the_entry_fixture():
         ),
         ("| Language scope |", "| Locale scope |", "language"),
         (
-            "| [model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |\n\n## Governance",
-            "| [replay set](../../sources/replay.jsonl) |\n\n## Governance",
+            "| [model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |\n\n### Adapt",
+            "| [replay set](../../sources/replay.jsonl) |\n\n### Adapt",
             "model card",
         ),
     ],

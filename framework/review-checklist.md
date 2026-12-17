@@ -36,6 +36,9 @@ Run `make lint` from the repo root. Fix every error, and fix or justify every wa
 | DA005 | error | Model call does not say how many model calls each request makes |
 | DA006 | error | A Model call JSON example does not match its slot contract in `data/serving/slot-contracts.yaml` (endpoint, model name, required, forbidden, or unknown fields, fixed values, prompt template lines, or response fields) |
 | DA007 | error | A use-case page lacks `slot_generations`, its keys differ from the placed slot roles, or it names a slot generation that has no contract or is only a candidate |
+| DA008 | warning | A use-case page that is not an idea lacks the What runs before the model subheading in Problem and value, or its first table lacks the Job, Owned first by and Left for OTel header, a row, or a value in every cell |
+| DA009 | warning | A use-case page that is not an idea lacks the Adapt to your network subheading in What you need, or its first table lacks the Part, Swap for your own and Keep (invariant) header, three rows, or a value in every cell |
+| DA010 | warning | The What runs before the model subheading has no Slot and Why it earns its place table, or that table does not list every `otel_slots` value exactly once and nothing else, or leaves a cell empty |
 | AG001 | error | A required at-a-glance row is missing (platform and reference pages) |
 | DP001 | error | A flagship use case has `depth: entry`; a flagship is always a recipe |
 | AD001 | error | A use case's adaptation field disagrees with its OTel slots (a page with no LLM and no retraining uses the configure rung) |

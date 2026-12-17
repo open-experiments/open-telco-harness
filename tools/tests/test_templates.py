@@ -632,7 +632,9 @@ def test_entry_budget_fixture_is_maximal():
     )
     head, rows = must_add_rows(body)
     assert head == MUST_ADD_HEADER and len(rows) >= 5
-    problem = [ln for ln in raw_section(body, "Problem and value").splitlines() if ln.strip()]
+    # Prose lines only: the H3 tables after them count no lines (prose_lines).
+    problem_prose = raw_section(body, "Problem and value").split("\n### ", 1)[0]
+    problem = [ln for ln in problem_prose.splitlines() if ln.strip()]
     assert len(problem) == next(s["lines"] for s in BUDGETS["types"]["use-case"]["sections"] if s["title"] == "Problem and value")
     gov = raw_section(body, "Governance")
     actions = next(t for t in tables(tokens(gov)) if t[0] == USE_CASE_ACTION_HEADER)

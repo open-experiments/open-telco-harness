@@ -224,6 +224,30 @@ DEFAULT_FENCES = """```json
 ```"""
 
 
+# DA008 to DA010: the before-model and adapt parts. render() fills SLOT_ROWS
+# with one slot-reason row per front matter otel_slots value (llm without one).
+SLOT_ROWS = "@@SLOT_ROWS@@"
+BEFORE_MODEL_BLOCK = (
+    "### What runs before the model\n\n"
+    "| Job | Owned first by | Left for OTel |\n|---|---|---|\n"
+    "| Group widget alarms | Rules engine | Explain the grouped widget fault |\n\n"
+    "| Slot | Why it earns its place |\n|---|---|\n" + SLOT_ROWS
+)
+ADAPT_BLOCK = (
+    "### Adapt to your network\n\n"
+    "| Part | Swap for your own | Keep (invariant) |\n|---|---|---|\n"
+    "| Widget tools | Your widget API | Gate rules |\n"
+    "| Alarm feed | Your alarm source | Evidence requirements |\n"
+    "| Ticket system | Your ticketing tool | Acceptance checks |"
+)
+
+
+def slot_rows(slots) -> str:
+    """Slot-reason rows, one per slot (DA010)."""
+    names = [s for s in slots if isinstance(s, str)] if isinstance(slots, list) else []
+    return "\n".join(f"| `{s}` | Removing it loses the {s} step |" for s in names or ["llm"])
+
+
 def placed_roles(fm) -> set[str]:
     """The roles a front matter's placement runs (empty without placement)."""
     placement = fm.get("placement")
@@ -250,10 +274,10 @@ def use_case_sections(ceiling="recommend-with-approval", roles=None):
     if ceiling not in ("recommend-with-approval", "act-within-policy"):
         data_path = data_path.replace(CONCURRENCY_BLOCK + "\n", "")
     return {
-        "Problem and value": "One line about the problem.",
+        "Problem and value": "One line about the problem.\n\n" + BEFORE_MODEL_BLOCK,
         "How it works": "1. Step one\n2. Step two",
         "Data path and build": data_path,
-        "What you need": "- A model slot\n- A platform blueprint",
+        "What you need": "- A model slot\n- A platform blueprint\n\n" + ADAPT_BLOCK,
         "Governance": "| Control | Owner |\n|---|---|\n| Approval | NOC |",
         "Sources": SOURCES_HEADER + "\n" + SOURCES_ROW,
         "Deploy and verify": UC_DEPLOY_VERIFY,
@@ -286,8 +310,9 @@ def render(fm, sections, raw_fm=None):
         head = "---\n" + yaml.safe_dump(fm, sort_keys=False) + "---\n"
     parts = [head, "# Title\n"]
     items = sections.items() if isinstance(sections, dict) else sections
+    rows = slot_rows(fm.get("otel_slots") if isinstance(fm, dict) else None)
     for title, body in items:
-        parts.append(f"\n## {title}\n\n{body}\n")
+        parts.append(f"\n## {title}\n\n{body.replace(SLOT_ROWS, rows)}\n")
     return "".join(parts)
 
 

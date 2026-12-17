@@ -96,9 +96,14 @@ def test_non_blueprints_and_bad_front_matter_ignored(tmp_path):
 # Roll-out: pages without "Data path and build" get one SC001 warning each until
 # every page carries the section and budgets.yaml drops its `missing` key.
 ROLLOUT_WARNING = ("warning", "SC001", "missing section 'Data path and build'")
+# Roll-out: the before-model and adapt parts warn until the front-page pages
+# carry them; then DA008 to DA010 become errors and leave this set.
+ROLLOUT_CODES = {"DA008", "DA009", "DA010"}
 
 
 def _rollout(f):
+    if f["severity"] == "warning" and f["code"] in ROLLOUT_CODES:
+        return "/ideas/" not in f["path"]
     return (f["severity"], f["code"], f["message"]) == ROLLOUT_WARNING
 
 

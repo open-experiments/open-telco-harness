@@ -47,6 +47,18 @@ Fictional demo engineers sort widget alarms by hand.
 This fictional use case drafts a triage label for each alarm, and an engineer approves it.
 The target KPI is time to first triage, stated here as a target only.
 
+### What runs before the model
+
+| Job | Owned first by | Left for OTel |
+|---|---|---|
+| Group duplicate widget alarms | Demo rules engine | Draft a triage label for the grouped alarm |
+
+| Slot | Why it earns its place |
+|---|---|
+| `llm` | Removing it loses the triage label draft |
+| `safety` | Removing it loses the evidence check |
+| `decision` | Removing it loses the gate label |
+
 ## How it works
 
 ![Fictional triage flow](../../valid/use-case/diagrams/flow.svg)
@@ -179,6 +191,14 @@ Each request makes three model calls: one LLM call, one Safety call, and one Dec
 - [ ] Prerequisites: the demo runtime on one regional node
 
 Any component can be replaced. The Red Hat products named here show one way to build this design.
+
+### Adapt to your network
+
+| Part | Swap for your own | Keep (invariant) |
+|---|---|---|
+| Alarm feed | Your alarm source | Approval before any write |
+| Demo gateway tools | Your own tool scopes | Evidence on every label |
+| Replay cases | Your own golden set | Acceptance checks |
 
 ## Governance
 

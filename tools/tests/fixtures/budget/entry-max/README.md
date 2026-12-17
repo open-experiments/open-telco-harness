@@ -56,6 +56,21 @@ This entry labels the likely cause, writes a triage note, and proposes a fix for
 The KPIs are mean time to identify and the share of fixes approved unchanged.
 Any time saving is a target, measured against a shadow-stage baseline.
 
+### What runs before the model
+
+| Job | Owned first by | Left for OTel |
+|---|---|---|
+| Group duplicate widget alarms | Demo rules engine | Draft a triage label for the grouped alarm |
+
+| Slot | Why it earns its place |
+|---|---|
+| `embedding` | Removing it loses retrieval |
+| `reranker` | Removing it loses passage order |
+| `safety` | Removing it loses the evidence check |
+| `decision` | Removing it loses the gate label |
+| `llm` | Removing it loses the triage label draft |
+| `classification` | Removing it loses the alarm class |
+
 ## How it works
 
 1. A fictional widget fault alert reaches the regional site through the read-only alert tool.
@@ -221,6 +236,14 @@ Any component can be replaced. The Red Hat products named here show one way to b
 | Integrations | Read-only tools for your widget inventory and alert systems | [acceptance spec](../../sources/acceptance-spec.md) |
 | Language scope | Tests in every language your engineers write in, because the card targets English | [LLM card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
 | Gate labels | A gate set with your own action classes, because the card labels generic actions | [Decision model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit) |
+
+### Adapt to your network
+
+| Part | Swap for your own | Keep (invariant) |
+|---|---|---|
+| Alarm feed | Your alarm source | Approval before any write |
+| Demo gateway tools | Your own tool scopes | Evidence on every label |
+| Replay cases | Your own golden set | Acceptance checks |
 
 ## Governance
 

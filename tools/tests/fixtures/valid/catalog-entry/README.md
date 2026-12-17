@@ -46,6 +46,16 @@ Fictional demo engineers look up widget facts by hand.
 This fictional entry answers widget questions from one corpus and takes no action.
 The KPI is time to answer, stated here as a target only.
 
+### What runs before the model
+
+| Job | Owned first by | Left for OTel |
+|---|---|---|
+| Find widget records by part number | Demo search index | Answer a widget question in plain words from the found records |
+
+| Slot | Why it earns its place |
+|---|---|
+| `llm` | Removing it leaves engineers reading raw records |
+
 ## How it works
 
 1. A fictional engineer asks a widget question in the demo chat.
@@ -115,6 +125,14 @@ Any component can be replaced. The Red Hat products named here show one way to b
 |---|---|---|
 | Task data | Widget questions with answers your engineers checked | [replay set](../../sources/replay.jsonl) |
 | Language scope | Test every language your engineers use, because the card names the languages it covers | [model card](https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT#supported-language-and-modality) |
+
+### Adapt to your network
+
+| Part | Swap for your own | Keep (invariant) |
+|---|---|---|
+| Widget corpus | Your own documents | Answers cite the corpus |
+| Demo search index | Your own search service | No action is taken |
+| Replay set | Your own checked questions | Acceptance checks |
 
 ## Governance
 

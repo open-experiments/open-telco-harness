@@ -1,7 +1,8 @@
-"""DA001, DA002, DA003: the Data path and build section on use-case pages.
+"""DA001 to DA005 and DA008 to DA010: required parts of use-case pages.
 
-The check runs only when a use-case page carries the section; a missing section
-is SC001's job (section order in budgets.yaml).
+DA001 to DA005 run only when a use-case page carries the Data path and build
+section; a missing section is SC001's job (section order in budgets.yaml).
+DA008 to DA010 run on every use-case page that is not an idea page.
 
 DA001: the section's H3s are exactly SUBHEADINGS, in order, with one optional
        "Concurrency and approvals" H3 between Safety valves and Components and
@@ -29,6 +30,22 @@ DA005: Model call says, outside code fences, how many model calls each
        call" or a slot call such as "31B call"), and either starts "Each ...
        makes" or ends "per <unit>". "Tool calls per request" or "API calls"
        do not count.
+
+DA008: "Problem and value" has a "What runs before the model" H3 whose first
+       table is `| Job | Owned first by | Left for OTel |` with at least one
+       row and no empty, TBD, stub or `<...>` cell. It names the
+       deterministic tools that own the job first and the narrow job left
+       for OTel.
+DA009: "What you need" has an "Adapt to your network" H3 whose first table is
+       `| Part | Swap for your own | Keep (invariant) |` with at least three
+       rows and no placeholder cell.
+DA010: the "What runs before the model" H3 holds a
+       `| Slot | Why it earns its place |` table whose Slot column lists every
+       otel_slots value exactly once and nothing else (compared without
+       backticks, surrounding spaces or case), with no placeholder cell. A
+       missing H3 is DA008's finding only.
+DA008, DA009 and DA010 skip idea pages and are warnings until the 14
+front-page pages carry the parts; then they become errors.
 
 DA006 and DA007 (Model call examples against the slot contracts, and the
 slot_generations field) live in slot_contracts.py.
@@ -113,6 +130,18 @@ FORBIDDEN = {
 
 _JSON_FENCE = re.compile(r"^\s*(```|~~~)\s*json\b", re.M)
 
+# DA008 to DA010: the before-model and adapt tables (cells count zero prose words).
+PROBLEM = "Problem and value"
+NEED = "What you need"
+BEFORE_MODEL = "What runs before the model"
+BEFORE_MODEL_HEADER = ("Job", "Owned first by", "Left for OTel")
+SLOT_REASON_HEADER = ("Slot", "Why it earns its place")
+ADAPT = "Adapt to your network"
+ADAPT_HEADER = ("Part", "Swap for your own", "Keep (invariant)")
+ADAPT_MIN_ROWS = 3
+PARTS_SEVERITY = "warning"  # becomes "error" once the front-page pages carry the parts
+_ANGLE = re.compile(r"^<[^<>]*>$")
+
 
 def _subsections(sec) -> list[tuple[str, int, str]]:
     """(title, file line, body) for each H3 in the section, in page order."""
@@ -183,6 +212,119 @@ def _first_table(body: str) -> list[list[str]] | None:
     if len(rows) < 2:
         return None
     return [rows[0]] + rows[2:]
+
+
+def _tables(body: str) -> list[list[list[str]]]:
+    """Every pipe table in body (outside fences and comments): rows, header first, separator dropped."""
+    tables, rows = [], []
+    for ln in _COMMENT.sub("", _FENCE_BLOCK.sub("", body)).splitlines() + [""]:
+        if ln.lstrip().startswith("|"):
+            rows.append(_cells(ln))
+            continue
+        if len(rows) >= 2:
+            tables.append([rows[0]] + rows[2:])
+        rows = []
+    return tables
+
+
+def _table_md(header: tuple[str, ...]) -> str:
+    return "| " + " | ".join(header) + " |"
+
+
+def _blank(cell: str, marker) -> bool:
+    """An empty, TBD, dash, stub or `<...>` cell."""
+    cell = cell.strip()
+    return bool(_PLACEHOLDER.match(cell) or _ANGLE.match(cell) or (marker and cell.startswith(marker)))
+
+
+def _blank_cells(table, header, title, marker) -> list[str]:
+    out = []
+    for r in table[1:]:
+        label = (r[0] if r else "").replace("**", "").strip() or "(empty)"
+        for i, col in enumerate(header):
+            cell = r[i] if i < len(r) else ""
+            if _blank(cell, marker):
+                out.append(f"'{title}' row '{label}' needs a value in '{col}'")
+    return out
+
+
+def _h3(doc, h2: str, h3: str):
+    """(H2 section or None, (line, body) of the H3 inside it or None)."""
+    sec = next((s for s in doc.sections if s.level == 2 and s.title == h2), None)
+    if sec is None:
+        return None, None
+    return sec, next(((line, body) for t, line, body in _subsections(sec) if t == h3), None)
+
+
+def _part_findings(doc, ctx, h2, h3, header, min_rows, code) -> list[Finding]:
+    """The H3 exists inside h2 and its first table has `header`, min_rows rows, and no blank cell."""
+    if is_idea(doc.front_matter or {}):
+        return []
+    sec, sub = _h3(doc, h2, h3)
+    if sec is None:
+        return []  # SC001 reports the missing section
+    want = _table_md(header)
+    if sub is None:
+        text = f"'{h2}' needs a '{h3}' subheading with the {want} table"
+        return [Finding(doc.path, sec.line, 1, PARTS_SEVERITY, code, text)]
+    line, body = sub
+    table = _first_table(_COMMENT.sub("", body))
+    if table is None:
+        return [Finding(doc.path, line, 1, PARTS_SEVERITY, code, f"'{h3}' needs the {want} table")]
+    if tuple(table[0]) != header:
+        # Rows of the wrong table say nothing about the wanted one: one finding.
+        return [Finding(doc.path, line, 1, PARTS_SEVERITY, code, f"'{h3}' table header must be {want}")]
+    out = []
+    rows = [r for r in table[1:] if any(c for c in r)]
+    if len(rows) < min_rows:
+        noun = "row" if min_rows == 1 else "rows"
+        out.append(f"'{h3}' table needs at least {min_rows} {noun}; found {len(rows)}")
+    out += _blank_cells([table[0]] + rows, header, h3, ctx.budgets.get("stub_marker"))
+    return [Finding(doc.path, line, 1, PARTS_SEVERITY, code, text) for text in out]
+
+
+def _before_model_findings(doc, ctx) -> list[Finding]:
+    return _part_findings(doc, ctx, PROBLEM, BEFORE_MODEL, BEFORE_MODEL_HEADER, 1, "DA008")
+
+
+def _adapt_findings(doc, ctx) -> list[Finding]:
+    return _part_findings(doc, ctx, NEED, ADAPT, ADAPT_HEADER, ADAPT_MIN_ROWS, "DA009")
+
+
+def _slot_key(value: str) -> str:
+    return value.replace("`", "").strip().lower()
+
+
+def _slot_reason_findings(doc, ctx) -> list[Finding]:
+    """The slot-reasons table lists every otel_slots value once and nothing else."""
+    fm = doc.front_matter or {}
+    if is_idea(fm):
+        return []
+    _, sub = _h3(doc, PROBLEM, BEFORE_MODEL)
+    if sub is None:
+        return []  # DA008 reports the missing subheading
+    line, body = sub
+    want = _table_md(SLOT_REASON_HEADER)
+    table = next((t for t in _tables(body) if tuple(t[0]) == SLOT_REASON_HEADER), None)
+    if table is None:
+        text = f"'{BEFORE_MODEL}' needs a {want} table with one row per otel_slots value"
+        return [Finding(doc.path, line, 1, PARTS_SEVERITY, "DA010", text)]
+    slots = fm.get("otel_slots") or []
+    declared = [_slot_key(s) for s in slots if isinstance(s, str)] if isinstance(slots, list) else []
+    rows = [r for r in table[1:] if any(c for c in r)]
+    listed = [_slot_key(r[0]) for r in rows]
+    out = []
+    missing = [s for s in declared if s not in listed]
+    if missing:
+        out.append(f"'{BEFORE_MODEL}' slot table has no row for otel_slots value(s) {', '.join(missing)}")
+    extra = [s for s in dict.fromkeys(listed) if s and s not in declared]
+    if extra:
+        out.append(f"'{BEFORE_MODEL}' slot table lists {', '.join(extra)}, which otel_slots does not declare")
+    twice = [s for s in dict.fromkeys(listed) if s and listed.count(s) > 1]
+    if twice:
+        out.append(f"'{BEFORE_MODEL}' slot table lists {', '.join(twice)} more than once")
+    out += _blank_cells([table[0]] + rows, SLOT_REASON_HEADER, BEFORE_MODEL, ctx.budgets.get("stub_marker"))
+    return [Finding(doc.path, line, 1, PARTS_SEVERITY, "DA010", text) for text in out]
 
 
 def _concurrency_findings(doc, ctx, sec, subs) -> list[Finding]:
@@ -332,13 +474,15 @@ def check(doc, ctx) -> list[Finding]:
     # mapping in otel_slots, so the checks that read those values skip it.
     if structure_type(doc, ctx) != "use-case" or "schema_invalid" in doc.flags:
         return []
+    parts = _before_model_findings(doc, ctx) + _slot_reason_findings(doc, ctx) + _adapt_findings(doc, ctx)
     sec = next((s for s in doc.sections if s.level == 2 and s.title == SECTION), None)
     if sec is None:
-        return []
+        return parts
     subs = _subsections(sec)
     marker = ctx.budgets.get("stub_marker")
     return (
-        _subheading_findings(doc, sec, subs)
+        parts
+        + _subheading_findings(doc, sec, subs)
         + _endpoint_findings(doc, subs)
         + _forbidden_findings(doc, sec, marker, subs)
         + _concurrency_findings(doc, ctx, sec, subs)

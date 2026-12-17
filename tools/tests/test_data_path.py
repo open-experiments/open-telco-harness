@@ -1,11 +1,14 @@
-"""Tests for DA001 to DA005: the Data path and build section."""
+"""Tests for DA001 to DA005 (the Data path and build section) and DA008 to DA010 (required parts)."""
 
 from __future__ import annotations
 
 import pytest
 
 from tools.tests.test_frontmatter_checks import (
+    ADAPT_BLOCK,
+    BEFORE_MODEL_BLOCK,
     CONCURRENCY_BLOCK,
+    SLOT_ROWS,
     SLOT_REQUESTS,
     codes,
     lint,
@@ -477,3 +480,131 @@ def test_entry_and_recipe_still_need_the_full_set(tmp_path):
 def test_write_capable_idea_still_needs_concurrency_da004(tmp_path):
     (finding,) = da_lint(tmp_path, idea_page(IDEA_MIN), "DA004")
     assert CONCURRENCY in finding.message
+
+
+# ---- DA008, DA009, DA010 ---------------------------------------------------
+
+PROBLEM, NEED = "Problem and value", "What you need"
+BEFORE, ADAPT = "What runs before the model", "Adapt to your network"
+
+
+def parts_page(fm=None, problem=None, need=None):
+    """A valid page whose Problem and value or What you need body is replaced."""
+    secs = use_case_sections()
+    if problem is not None:
+        secs[PROBLEM] = problem
+    if need is not None:
+        secs[NEED] = need
+    return render(fm if fm is not None else use_case_fm(), secs)
+
+
+def parts(tmp_path, text):
+    return [f for f in lint(tmp_path, text) if f.code in ("DA008", "DA009", "DA010")]
+
+
+def slot_table(*names):
+    rows = "\n".join(f"| {n} | Removing it changes the outcome |" for n in names)
+    return "| Slot | Why it earns its place |\n|---|---|\n" + rows
+
+
+BEFORE_TABLE = (
+    "| Job | Owned first by | Left for OTel |\n|---|---|---|\n"
+    "| Group widget alarms | Rules engine | Explain the grouped widget fault |"
+)
+
+
+def before(slots_md, table=BEFORE_TABLE):
+    return f"One line about the problem.\n\n### {BEFORE}\n\n{table}\n\n{slots_md}"
+
+
+def test_before_model_table_passes_da008(tmp_path):
+    fm = use_case_fm(otel_slots=["llm", "safety"])
+    assert parts(tmp_path, parts_page(fm)) == []
+
+
+def test_missing_before_model_is_da008_warning(tmp_path):
+    (finding,) = parts(tmp_path, parts_page(problem="One line about the problem."))
+    assert (finding.code, finding.severity) == ("DA008", "warning") and BEFORE in finding.message
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "Rules own the job first.",
+        BEFORE_TABLE.replace("| Left for OTel |", "| Left for the model |"),
+        "| Job | Owned first by | Left for OTel |\n|---|---|---|",
+        BEFORE_TABLE.replace("| Rules engine |", "| TBD |"),
+        BEFORE_TABLE.replace("| Rules engine |", "| <tool> |"),
+    ],
+    ids=["no-table", "wrong-header", "no-rows", "tbd-cell", "placeholder-cell"],
+)
+def test_bad_before_model_table_is_da008(tmp_path, table):
+    findings = parts(tmp_path, parts_page(problem=before(slot_table("`llm`"), table=table)))
+    assert [f.code for f in findings] == ["DA008"], findings
+
+
+def test_slot_reasons_must_match_otel_slots_da010(tmp_path):
+    fm = use_case_fm(otel_slots=["llm", "safety"])
+    cases = {
+        "missing": (slot_table("`llm`"), "no row for otel_slots value(s) safety"),
+        "undeclared": (slot_table("`llm`", "`safety`", "`decision`"), "decision, which otel_slots does not declare"),
+        "twice": (slot_table("`llm`", "`safety`", "`llm`"), "llm more than once"),
+        "no-table": ("Each slot earns its place.", "Slot | Why it earns its place"),
+    }
+    for name, (table, text) in cases.items():
+        findings = parts(tmp_path, parts_page(fm, problem=before(table)))
+        assert [f.code for f in findings] == ["DA010"], (name, findings)
+        assert findings[0].severity == "warning" and text in findings[0].message, (name, findings)
+
+
+def test_slot_reasons_normalise_backticks_and_case_da010(tmp_path):
+    fm = use_case_fm(otel_slots=["llm", "safety"])
+    assert parts(tmp_path, parts_page(fm, problem=before(slot_table(" LLM ", "`Safety`")))) == []
+
+
+def test_slot_reason_needs_a_reason_da010(tmp_path):
+    table = "| Slot | Why it earns its place |\n|---|---|\n| `llm` | |"
+    findings = parts(tmp_path, parts_page(problem=before(table)))
+    assert [f.code for f in findings] == ["DA010"] and "needs a value" in findings[0].message, findings
+
+
+def test_missing_before_model_gives_no_da010(tmp_path):
+    findings = parts(tmp_path, parts_page(problem="One line about the problem."))
+    assert [f.code for f in findings] == ["DA008"], findings
+
+
+def test_missing_adapt_is_da009_warning(tmp_path):
+    (finding,) = parts(tmp_path, parts_page(need="- A model slot\n- A platform blueprint"))
+    assert (finding.code, finding.severity) == ("DA009", "warning") and ADAPT in finding.message
+
+
+def test_adapt_needs_three_rows_da009(tmp_path):
+    two_rows = "\n".join(ADAPT_BLOCK.splitlines()[:-1])
+    (finding,) = parts(tmp_path, parts_page(need="- A model slot\n\n" + two_rows))
+    assert finding.code == "DA009" and "at least 3 rows" in finding.message
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [("| Keep (invariant) |", "| Keep |"), ("| Gate rules |", "| - |")],
+    ids=["wrong-header", "dash-cell"],
+)
+def test_bad_adapt_table_is_da009(tmp_path, old, new):
+    findings = parts(tmp_path, parts_page(need="- A model slot\n\n" + ADAPT_BLOCK.replace(old, new)))
+    assert [f.code for f in findings] == ["DA009"], findings
+
+
+def test_idea_page_skips_da008_da009_da010(tmp_path):
+    text = parts_page(idea_fm(), problem="One line about the problem.", need="- A model slot")
+    assert parts(tmp_path, text) == []
+
+
+def test_parts_are_checked_without_a_data_path_section(tmp_path):
+    secs = {t: b for t, b in use_case_sections().items() if t != SECTION}
+    secs[PROBLEM] = "One line about the problem."
+    findings = parts(tmp_path, render(use_case_fm(), secs))
+    assert [f.code for f in findings] == ["DA008"], findings
+
+
+def test_builder_blocks_carry_the_parts():
+    assert BEFORE in BEFORE_MODEL_BLOCK and SLOT_ROWS in BEFORE_MODEL_BLOCK and ADAPT in ADAPT_BLOCK
