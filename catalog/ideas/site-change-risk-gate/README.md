@@ -321,6 +321,7 @@ Each key claim links its source, as set out in [the Sources table](../../../fram
 | 18 | A validating admission policy evaluates CEL rules in the API server, and its binding can deny requests | project documentation | [Validating admission policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) |
 | 19 | O1 software management covers physical network functions, and O1 notifications go from the managed element to the SMO | project documentation | [O-RAN O1 interface specification, ETSI TS 104 043](https://www.etsi.org/deliver/etsi_ts/104000_104099/104043/11.00.00_60/ts_104043v110000p.pdf) |
 | 20 | The vLLM recipe gives the Gemma 4 26B-A4B no 4-bit checkpoint because its small expert dimensions lose too much quality at 4 bits | project documentation | [vLLM Gemma 4 recipe](https://docs.vllm.ai/projects/recipes/en/latest/Google/Gemma4.html) |
+| 21 | Decision 2.5 needs about 52 GB in bf16 on one 80 GB GPU and can't be split across GPUs, per its strands-decider base card | model card | [strands-decider base card](https://huggingface.co/StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611) |
 
 ## Deploy and verify
 

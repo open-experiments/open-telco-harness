@@ -137,3 +137,19 @@ def test_key_flags_headers_match_generations(key):
         assert placed, f"block for a role the page does not place: {header!r}"
         for role in placed:
             assert gens[role] == gen, f"{header!r} serves {gen}, page declares {role} {gens[role]}"
+
+
+# The shared Sources row that says no 2.5 card publishes evaluation results
+# beyond the SFT card's GSM8K line. Every page that declares a 2.5 slot needs it.
+NO_RESULTS = "The only published evaluation result"
+GSM8K_LINE = "GSM8K accuracy is 4.8 points below the base model."
+
+
+@pytest.mark.parametrize("key", PAGE_IDS)
+def test_every_25_page_states_no_results(key):
+    gens, _ = _page(key)
+    if "2.5" not in {str(g) for g in gens.values()}:
+        pytest.skip("page declares no 2.5 slot")
+    text = (REPO_ROOT / "catalog" / key / "README.md").read_text(encoding="utf-8")
+    assert NO_RESULTS in text, "missing the shared no-evaluation-results Sources row"
+    assert GSM8K_LINE in text, "missing the SFT card's GSM8K line"
