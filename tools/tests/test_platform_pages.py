@@ -321,7 +321,8 @@ def test_serving_25_hardware_prerequisites():
     for want in (
         "never plain vLLM",
         "golden vectors",
-        "can't be split across GPUs",
+        "strands-decider base card says it needs one 80 GB GPU and can't be split across GPUs",
+        "strands-decider-26B-A4B-gemma4-v2-2611",
         "four 48 GB L40S GPUs",
         "this project has tested neither",
         "Reasoning strength",

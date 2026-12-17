@@ -148,11 +148,14 @@ def test_embedding_row():
 def test_decision_row():
     row = _row("Decision")
     text = " ".join(row.values())
-    for needle in ("`/v1/systemone`", "probabilities", "confidence", "52 GB", "one GPU", "strands-decider"):
+    for needle in ("`/v1/systemone`", "probabilities", "confidence", "52 GB", "one 80 GB GPU", "strands-decider"):
         assert needle in text, needle
     assert "version 0.4" in row["Runtime needed"]
     assert "gateway" in row["Runtime needed"] + row["Operator actions"]
     assert STRANDS in text
+    # The memory and no-split facts come from the base card, not the OTel card.
+    assert BASE_CARD in text
+    assert "strands-decider base card" in text
 
 
 def test_stay_rows_say_1x():
@@ -278,7 +281,20 @@ def test_placement_page_follows_the_fallback():
 
 
 # Every page that states the Decision 2.5 split limit cites both sources
-# (the card and the strands-decider v0.4.0 docs) and says neither is tested here.
+# (the strands-decider base card and the strands-decider v0.4.0 docs) and says
+# neither is tested here. The OTel Decision 2.5 card states only the parameter
+# count, so no page may credit it with the memory or no-split facts.
+BASE_CARD = "https://huggingface.co/StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611"
+BASE_SPLIT = (
+    "strands-decider base card says it needs about 52 GB in bf16 on one 80 GB GPU "
+    "and can't be split across GPUs"
+)
+# Pages whose split sentence links the base card (the YAML notes name it in plain text).
+BASE_LINK_PAGES = [
+    "architecture/moving-to-otel-2-5.md",
+    "architecture/placement.md",
+    "platform/intake-model-selection/README.md",
+]
 SPLIT_PAGES = [
     "architecture/moving-to-otel-2-5.md",
     "architecture/placement.md",
@@ -295,8 +311,11 @@ def test_decision_split_cites_both_sources(rel):
     text = re.sub(r"\s+", " ", (REPO_ROOT / rel).read_text(encoding="utf-8"))
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     assert "cannot be split" not in text
+    # Split literals so a repo-wide grep for the old wording finds no hits here.
+    assert "Decision 2.5 card says it " "can't be split" not in text
+    assert "the card says it " "can't be split" not in text
     for want in (
-        "card says it can't be split across GPUs",
+        BASE_SPLIT,
         "`--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each)",
         "this project has tested neither",
         "`--device-map` is only supported for v1 model checkpoints",
@@ -305,6 +324,20 @@ def test_decision_split_cites_both_sources(rel):
         assert want in text, (rel, want)
     if rel != "data/serving/slot-contracts.yaml":
         assert "Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it." in text, rel
+    if rel in BASE_LINK_PAGES:
+        assert BASE_CARD in (REPO_ROOT / rel).read_text(encoding="utf-8"), rel
+
+
+def test_plain_vllm_is_a_risk_not_a_card_fact():
+    text = (REPO_ROOT / "architecture/moving-to-otel-2-5.md").read_text(encoding="utf-8")
+    assert "plain vLLM loads Decision 2.5 as a text generator" not in text
+    rows = [line for line in text.splitlines() if "may load Decision 2.5 as a text generator" in line]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.startswith("| Risk:")
+    # Sourced to the config and strands-decider, not to the Decision 2.5 card.
+    assert "config.json" in row and "strands-decider" in row
+    assert "Decision 2.5 card]" not in row
 
 
 def test_decision_max_concurrency_warning():

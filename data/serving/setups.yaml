@@ -52,7 +52,7 @@ setups:
       cpu_architecture: x86_64
     engine_image: "registry.redhat.io/rhaii/vllm-cuda-rhel9"
     ampere_note: true
-    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. Source: its strands-decider base card.
     generation_fallback:
       decision: "2.0"
   - id: regional-96
@@ -83,7 +83,7 @@ setups:
       cpu_architecture: x86_64
     engine_image: "registry.redhat.io/rhaii/vllm-cuda-rhel9"
     ampere_note: true
-    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it.
+    # Decision 2.5 needs about 52 GB on one GPU; the 48 GB setups can't hold it. Source: its strands-decider base card.
     generation_fallback:
       decision: "2.0"
   - id: core-nvidia
