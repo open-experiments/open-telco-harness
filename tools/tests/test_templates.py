@@ -258,9 +258,16 @@ def test_use_case_templates_open_with_problem_and_value(path):
     _, body = split_doc(path)
     titles = [t for t, _ in sections(body)]
     assert titles[0] == "Problem and value" and "At a glance" not in titles
-    problem = raw_section(body, "Problem and value")
+    problem, _, before = raw_section(body, "Problem and value").partition("\n### What runs before the model\n")
     paras = [p for p in re.split(r"\n\s*\n", re.sub(r"<!--.*?-->", "", problem, flags=re.S)) if p.strip()]
     assert len(paras) == 2 and paras[0].startswith("<Problem") and paras[1].startswith("<Value"), paras
+    # DA008 and DA010: the before-model H3 closes the section with its two tables.
+    assert [t[0] for t in tables(tokens(before))] == [BEFORE_MODEL_HEADER, SLOT_REASON_HEADER]
+    need = raw_section(body, "What you need")
+    adapt = need.partition("\n### Adapt to your network\n")[2]
+    head, rows = tables(tokens(adapt))[0]
+    assert head == ADAPT_HEADER and len(rows) >= 3, rows
+    assert "### " not in adapt, "Adapt to your network is the last subheading of What you need"
     assert "Contribute" in path.read_text() and "### Sandbox" in path.read_text()
 NO_DEFAULT = "This page gives no default values."
 
@@ -288,7 +295,8 @@ def test_use_case_template_deploy_and_verify():
 def test_use_case_template_what_you_need_flags_and_decision():
     _, body = split_doc(TEMPLATE_FILES["use-case"])
     need = section(body, "What you need")
-    assert [tbl[0] for tbl in tables(need)] == [], "components live in Components and what you build"
+    # Only the Adapt to your network table; components live in Components and what you build.
+    assert [tbl[0] for tbl in tables(need)] == [ADAPT_HEADER], "components live in Components and what you build"
     assert any(t.type == "fence" and t.info.strip() == "text" for t in need)
     assert any(h.endswith("serving-routing-placement/README.md#key-flags-per-slot") for h in links(body_of(need)))
     assert any(t.type == "inline" and t.content.startswith("[ ] Decision engine:") for t in need)
@@ -505,6 +513,9 @@ STYLE_GUIDE = REPO_ROOT / "framework/style-guide.md"
 GATING_PAGE = REPO_ROOT / "platform/safety-autonomy-gating/README.md"
 UC_NO_COURSE = "no agent-school course covers this use case yet"
 MUST_ADD_HEADER = ["Gap", "What you add", "Source"]
+BEFORE_MODEL_HEADER = ["Job", "Owned first by", "Left for OTel"]
+SLOT_REASON_HEADER = ["Slot", "Why it earns its place"]
+ADAPT_HEADER = ["Part", "Swap for your own", "Keep (invariant)"]
 MAX_SLOTS = {"embedding", "reranker", "safety", "decision", "llm", "classification"}
 PAGE_WORDS = BUDGETS["types"]["use-case"]["page_words"]
 # Telecom job titles stay out of templates; pages use generic roles.

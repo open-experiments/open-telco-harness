@@ -60,6 +60,19 @@ placement:  # required; list all three tiers; runs lists roles: llm-small | llm-
 
 <Value: the likely benefit and the KPI this use case moves, measured against a baseline you set.>
 
+### What runs before the model
+
+<!-- Name the deterministic tools that own the job first: rules, SON, vendor RAN AI, ACS, Drain, a forecaster, scanners. Then the narrow job left for OTel. One slot-reason row per otel_slots value; a slot stays only if removing it changes the outcome or loses a required check.
+     Table cells count no prose words. -->
+
+| Job | Owned first by | Left for OTel |
+|---|---|---|
+| <the job, such as grouping duplicate alarms> | <the deterministic tool that owns it first, such as a rules engine> | <the narrow job left for OTel, such as explaining the grouped fault> |
+
+| Slot | Why it earns its place |
+|---|---|
+| <`slot` from otel_slots> | <what the outcome loses without it, or the required check it runs> |
+
 ## How it works
 
 <!-- budget: 1 diagram, 8 steps ; purpose: numbered flow, where the decision gate sits, and one worked example -->
@@ -214,6 +227,17 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 | Gap | What you add | Source |
 |---|---|---|
+
+### Adapt to your network
+
+<!-- Reference choices the operator swaps: tool scopes, MCP servers, data sources, vendor APIs, OSS systems. Invariants: gate rules, Safety contract, the facts each answer must cite, acceptance checks.
+     At least three rows. Table cells count no prose words. -->
+
+| Part | Swap for your own | Keep (invariant) |
+|---|---|---|
+| <reference tool scope or MCP server> | <your own tool or server> | <the gate rule it stays under> |
+| <reference data source> | <your own source> | <the facts each answer must cite> |
+| <reference vendor API or OSS system> | <your own system> | <the acceptance check> |
 
 ## Governance
 
