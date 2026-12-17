@@ -17,7 +17,7 @@ DA006: a JSON example in Model call does not match its contract. A request
        list, a bare `POST /path` that names no slot also counts. Field rules are checked per
        fence: required (null, "", [] and {} count as missing), forbidden,
        fixed (0 and false differ; a `<...>` placeholder never stands in for a
-       fixed value), minimum (a number at or above the rule's value), and
+       fixed value), minimum (a whole number at or above the rule's value), and
        unknown fields. A /v1/systemone request asks exactly one question,
        keyed as the contract's readout names it, with the contract's labels
        as its criteria. Each chat message needs a known role
@@ -30,7 +30,9 @@ DA006: a JSON example in Model call does not match its contract. A request
        prefixes on every input string. Every other fence except tool results and
        tool-call fragments is a response to the step's last request (or, in a
        "same call" step, to the page's last request of the lead-in slot), and
-       its fields and readout are checked too. Every placed slot role must
+       its fields and readout are checked too. A /v1/systemone answer needs
+       probabilities over the options, a choice among them and a
+       confidence, each a finite number in 0..1. Every placed slot role must
        show at least one matched request.
 DA007: a use-case page with a placement map and a Data path section has no
        `slot_generations`, its keys differ from the placed roles, or it names
@@ -202,16 +204,22 @@ def _fixed_problems(node, segs, path: str, want) -> list[str]:
 
 
 def _minimum_problems(body, segs, path: str, floor) -> list[str]:
-    """The field must be present and a number at or above `floor`; a placeholder passes."""
+    """The field must be present and a whole number at or above `floor`; a placeholder passes.
+
+    NaN, Infinity, floats (64.0 included) and booleans are rejected: vLLM refuses
+    them, and `nan < floor` is false, so the comparison is written as
+    `not (value >= floor)`. A Python int is always finite, so the int test
+    also rejects everything `math.isfinite` would.
+    """
     if _missing(body, segs):
         return [f"missing {path}; it must be at least {floor}"]
     out = []
     for value in _values(body, segs):
         if is_placeholder(value):
             continue
-        if not _number(value):
-            out.append(f"{path} must be a number of at least {floor}, not {json.dumps(value)}")
-        elif value < floor:
+        if not isinstance(value, int) or isinstance(value, bool):
+            out.append(f"{path} must be a whole number of at least {floor}, not {json.dumps(value)}")
+        elif not (value >= floor):
             out.append(f"{path} must be at least {floor}, not {json.dumps(value)}")
     return out
 
@@ -462,7 +470,8 @@ def _logprob_letters(request, response) -> list[str]:
 
 
 def _number(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool)
+    """A finite int or float; booleans, NaN and Infinity are not numbers here."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def _classify_probs(request, response) -> list[str]:
@@ -675,31 +684,56 @@ def _confidence(probs: list[float]) -> float:
 
 
 def _systemone_answer(qid: str, answer: dict, options: list[str] | None, want_type) -> list[str]:
+    """One /v1/systemone answer: probabilities, choice and confidence are all required.
+
+    The reference gate treats a missing, NaN or string field as STOP, so a page
+    example that the gate would refuse is reported. A `<...>` placeholder passes.
+    """
     out = []
     where = f"answers.{qid}"
     if want_type is not None and answer.get("type") != want_type:
         out.append(f"{where}.type {json.dumps(answer.get('type'))} must equal the question's type {json.dumps(want_type)}")
     probs = answer.get("probabilities")
-    if not isinstance(probs, dict) or is_placeholder(probs) or not all(_number(v) for v in probs.values()):
-        return out
-    if options is not None and set(probs) != set(options):
-        out.append(f"{where}.probabilities keys must be the options {', '.join(options)}; found {', '.join(probs)}")
-    if any(not 0 <= v <= 1 for v in probs.values()):
-        out.append(f"{where}.probabilities must each be between 0 and 1")
-    elif probs and abs(sum(probs.values()) - 1) > 0.011:
-        out.append(f"{where}.probabilities sum to {sum(probs.values()):.3f}, not 1")
+    usable = False  # every probability is a finite number in 0..1
+    if is_placeholder(probs):
+        probs = None
+    elif not isinstance(probs, dict) or not probs:
+        out.append(f"{where}.probabilities is missing; it must give each option a number between 0 and 1")
+        probs = None
+    else:
+        if options is not None and set(probs) != set(options):
+            out.append(f"{where}.probabilities keys must be the options {', '.join(options)}; found {', '.join(map(str, probs))}")
+        if any(not _number(v) or not 0 <= v <= 1 for v in probs.values()):
+            out.append(f"{where}.probabilities must each be a number between 0 and 1")
+        else:
+            usable = True
+            if abs(sum(probs.values()) - 1) > 0.011:
+                out.append(f"{where}.probabilities sum to {sum(probs.values()):.3f}, not 1")
+    allowed = options if options is not None else (list(probs) if probs else None)
     choice = answer.get("choice")
-    if isinstance(choice, str) and not is_placeholder(choice) and probs:
-        top = max(probs.values())
-        # NaN compares unequal to everything; the range check above already reports it.
-        best = next((k for k, v in probs.items() if v == top), None)
-        if best is not None and probs.get(choice) != top:
-            out.append(f"{where}.choice '{choice}' is not the most probable option; '{best}' is")
-    conf = answer.get("confidence")
-    if _number(conf) and probs:
-        want = round(_confidence(list(probs.values())), 4)
-        if abs(conf - want) > 1e-3:
-            out.append(f"{where}.confidence {conf} must be {want}, from (N x pmax - 1) / (N - 1) over the probabilities")
+    if not is_placeholder(choice):
+        if not isinstance(choice, str) or (allowed and choice not in allowed):
+            listed = f" ({', '.join(map(str, allowed))})" if allowed else ""
+            out.append(f"{where}.choice {json.dumps(choice)} must be one of the options{listed}")
+        elif usable:
+            top = max(probs.values())
+            best = next(k for k, v in probs.items() if v == top)
+            if probs.get(choice) != top:
+                out.append(f"{where}.choice '{choice}' is not the most probable option; '{best}' is")
+    if "confidence" not in answer:
+        out.append(f"{where}.confidence is missing; it must be a number between 0 and 1")
+    else:
+        conf = answer["confidence"]
+        if is_placeholder(conf):
+            pass
+        elif not _number(conf):
+            out.append(f"{where}.confidence must be a number between 0 and 1, not {json.dumps(conf)}")
+        elif not 0 <= conf <= 1:
+            out.append(f"{where}.confidence {conf} must be between 0 and 1")
+        elif usable:
+            want = round(_confidence(list(probs.values())), 4)
+            if abs(conf - want) > 1e-3:
+                out.append(f"{where}.confidence {conf} must be {want}, from (N x pmax - 1) / (N - 1) over the probabilities")
     return out
 
 
@@ -743,8 +777,10 @@ def _abstain_phrase(phrases: list[str], response) -> list[str]:
     """An abstaining Safety text must start with one of the card's abstain phrases.
 
     All leading whitespace is stripped first (the completions output often
-    starts with a space or a newline). Empty output counts as an abstain. A
-    text abstains when it holds a card phrase anywhere or reads as an abstain.
+    starts with a space or a newline). Empty output is reported: it is what a
+    too-small token budget returns, so an example showing it teaches the
+    failure mode. A text abstains when it holds a card phrase anywhere or
+    reads as an abstain.
     """
     out = []
     for choice in _items(response, "choices"):
@@ -752,7 +788,10 @@ def _abstain_phrase(phrases: list[str], response) -> list[str]:
         if not isinstance(text, str) or is_placeholder(text):
             continue
         body = text.lstrip()
-        if not body or any(body.startswith(p) for p in phrases):
+        if not body:
+            out.append(f"choices[].text {text!r} is empty; show an answer or one of the card's abstain phrases")
+            continue
+        if any(body.startswith(p) for p in phrases):
             continue
         if any(p.lower() in body.lower() for p in phrases) or _ABSTAIN_WORDING.search(body):
             out.append(f"choices[].text {text!r} reads as an abstain but does not start with one of the card's abstain phrases")

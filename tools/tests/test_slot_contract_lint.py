@@ -1349,9 +1349,11 @@ def test_accepts_safety_abstain_after_any_leading_whitespace():
         assert readout("safety@1.x", None, safety_response(text)) == [], repr(text)
 
 
-def test_accepts_safety_empty_output_as_abstain():
+def test_bite_safety_empty_output():
+    """An empty Safety text teaches the small-budget failure mode (LO-09)."""
     for text in ("", "   ", "\n"):
-        assert readout("safety@1.x", None, safety_response(text)) == [], repr(text)
+        problems = readout("safety@1.x", None, safety_response(text))
+        assert len(problems) == 1 and "empty" in problems[0], (repr(text), problems)
 
 
 def test_bite_safety_abstain_not_first_after_whitespace():
@@ -1453,3 +1455,75 @@ def test_bite_systemone_nan_probability_reported_not_crash():
               "confidence": 0.1}
     problems = sc._systemone_answer("gate", answer, ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"], None)
     assert any("between 0 and 1" in p for p in problems), problems
+
+
+# ---- Decision 2.5 answer fields and the Safety floor (ME-05, ME-06) ----------
+
+GATE = ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
+
+
+def gate_answer(**over):
+    answer = {
+        "type": "choice",
+        "choice": "ACT",
+        "probabilities": {"LOOK": 0.02, "NOTIFY": 0.03, "REVIEW": 0.26, "ACT": 0.66, "STOP": 0.03},
+        "confidence": 0.575,
+    }
+    answer.update(over)
+    return {k: v for k, v in answer.items() if v is not DROP}
+
+
+DROP = object()
+
+
+def test_accepts_gate_answer():
+    assert sc._systemone_answer("gate", gate_answer(), GATE, "choice") == []
+
+
+def test_bite_systemone_without_probabilities():
+    problems = sc._systemone_answer("gate", gate_answer(probabilities=DROP), GATE, "choice")
+    assert any("probabilities" in p and "missing" in p for p in problems), problems
+    problems = systemone(response=systemone_response(probabilities=None))
+    assert any("probabilities" in p for p in problems), problems
+
+
+def test_bite_systemone_with_all_answer_fields_removed():
+    answer = gate_answer(probabilities=DROP, choice=DROP, confidence=DROP)
+    problems = sc._systemone_answer("gate", answer, GATE, "choice")
+    assert len(problems) == 3, problems
+
+
+def test_bite_systemone_choice_outside_labels():
+    for choice in ("ESCALATE", None, 3, DROP):
+        problems = sc._systemone_answer("gate", gate_answer(choice=choice), GATE, "choice")
+        assert any("choice" in p and "one of" in p for p in problems), (choice, problems)
+
+
+def test_bite_systemone_bad_confidence():
+    for conf in (DROP, None, float("nan"), float("inf"), "0.9", "high", True, -0.1, 1.2):
+        problems = sc._systemone_answer("gate", gate_answer(confidence=conf), GATE, "choice")
+        assert any("confidence" in p for p in problems), (conf, problems)
+
+
+def test_bite_systemone_confidence_out_of_range_is_named():
+    problems = sc._systemone_answer("gate", gate_answer(confidence=1.2), GATE, "choice")
+    assert any("between 0 and 1" in p and "confidence" in p for p in problems), problems
+
+
+def test_accepts_systemone_answer_placeholders():
+    answer = gate_answer(choice="<label>", confidence="<confidence>", probabilities="<probabilities>")
+    assert sc._systemone_answer("gate", answer, GATE, "choice") == []
+
+
+def test_number_rejects_non_finite():
+    assert sc._number(1) and sc._number(0.5)
+    for x in (float("nan"), float("inf"), float("-inf"), True, "1"):
+        assert not sc._number(x), x
+
+
+def test_bite_safety_max_tokens_not_finite_or_float():
+    for bad in (float("nan"), float("inf"), 64.0, 64.5, True):
+        problems = fields(safety_request(bad), "safety@1.x")
+        assert any("max_tokens" in p for p in problems), (bad, problems)
+    assert fields(safety_request(64), "safety@1.x") == []
+    assert any("at least 64" in p for p in fields(safety_request(63), "safety@1.x"))
