@@ -12,6 +12,7 @@ import NeedsCards from '../../components/NeedsCards.astro';
 import RecipeCard from '../../components/RecipeCard.astro';
 import DepthChip from '../../components/DepthChip.astro';
 import SandboxChip from '../../components/SandboxChip.astro';
+import TmfChip from '../../components/TmfChip.astro';
 import { frontmatter as copy } from '../../content/copy.md';
 import {
   defaults,
@@ -81,7 +82,7 @@ const subLine = (setup: Setup, batch: string) =>
       <section id="why" class="page-section" aria-labelledby="why-title">
         <p class="eyebrow">{useCase.domain_label}</p>
         <h1 id="why-title" tabindex="-1">{useCase.title}</h1>
-        <p class="header-chips"><DepthChip depth={useCase.depth} /> <SandboxChip sandbox={useCase.sandbox} /></p>
+        <p class="header-chips"><DepthChip depth={useCase.depth} /> <SandboxChip sandbox={useCase.sandbox} /> <TmfChip level={useCase.tmf_autonomy_level} caveat /></p>
         <p class="lede">{useCase.card.summary}</p>
         <div class="story" role="group" aria-label={copy.use_case.story.label}>
           <h3>{storyHeads.problem}</h3>

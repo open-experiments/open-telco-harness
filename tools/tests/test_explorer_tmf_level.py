@@ -84,3 +84,70 @@ def test_out_of_range_level_stops_the_export(tmp_path, bad):
 def test_data_ts_types_the_level():
     text = (EXPLORER_SRC / "lib/data.ts").read_text(encoding="utf-8")
     assert re.search(r"tmf_autonomy_level:\s*0 \| 1 \| 2 \| 3;", text)
+
+
+# ---------- chip: copy, components, and built pages ----------
+
+
+def _copy():
+    text = COPY_PATH.read_text(encoding="utf-8")
+    return yaml.safe_load(re.match(r"^---\n(.*?)\n---\n", text, re.S).group(1))
+
+
+def _label(level):
+    return _copy()["tmf_level"]["chip"].replace("{n}", str(level))
+
+
+def test_copy_frames_the_level_as_a_target():
+    tmf = _copy()["tmf_level"]
+    assert tmf["chip"] == "TM Forum level {n} target"
+    tip = tmf["tooltip"]
+    assert "never an assessed level" in tip and "approximate crosswalk" in tip
+
+
+@pytest.mark.parametrize(
+    "rel", ["components/UseCaseCard.astro", "pages/use-cases/[slug].astro"]
+)
+def test_card_and_page_render_the_chip(rel):
+    text = (EXPLORER_SRC / rel).read_text(encoding="utf-8")
+    assert re.search(r"import TmfChip from '[./]+/components/TmfChip\.astro'|import TmfChip from './TmfChip\.astro'", text)
+    assert re.search(r"<TmfChip level=\{useCase\.tmf_autonomy_level\}( caveat)? />", text)
+
+
+def test_caveat_only_on_the_use_case_page():
+    # Cards stay inside the card byte budget; the page carries the caveat tooltip.
+    card = (EXPLORER_SRC / "components/UseCaseCard.astro").read_text(encoding="utf-8")
+    page = (EXPLORER_SRC / "pages/use-cases/[slug].astro").read_text(encoding="utf-8")
+    assert "<TmfChip level={useCase.tmf_autonomy_level} />" in card
+    assert "<TmfChip level={useCase.tmf_autonomy_level} caveat />" in page
+
+
+def _chips(node):
+    return node.find_all(lambda n: n.tag == "span" and n.has_class("tmf-chip"))
+
+
+@pytest.mark.site_output
+def test_built_cards_show_the_level(explorer_dist):
+    from tools.tests.test_explorer_pages import _cards, _data, _home
+
+    by_slug = {uc["slug"]: uc for uc in _data()["use_cases"]}
+    cards = _cards(_home(explorer_dist))
+    assert len(cards) == len(by_slug)
+    for card in cards:
+        chips = _chips(card)
+        uc = by_slug[card.attrs["data-card"]]
+        assert len(chips) == 1, uc["slug"]
+        assert chips[0].text() == _label(uc["tmf_autonomy_level"])
+        assert "title" not in chips[0].attrs, uc["slug"]
+
+
+@pytest.mark.site_output
+def test_built_use_case_pages_show_the_level(explorer_dist):
+    from tools.tests.test_explorer_pages import _data
+    from tools.tests.test_explorer_use_case_pages import _page
+
+    tip = _copy()["tmf_level"]["tooltip"]
+    for uc in _data()["use_cases"]:
+        chips = _chips(_page(explorer_dist, uc).root)
+        assert [c.text() for c in chips] == [_label(uc["tmf_autonomy_level"])], uc["slug"]
+        assert chips[0].attrs.get("title") == tip, uc["slug"]

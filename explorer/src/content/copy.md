@@ -64,6 +64,12 @@ sandbox:
     none: Base sandbox only
     execution: Sandbox the tools and code
     whole-agent: Sandbox the whole agent
+# TM Forum level chip on gallery cards and use-case pages, from the
+# tmf_autonomy_level field in front matter. {n} is the level, 0 to 3.
+tmf_level:
+  chip: "TM Forum level {n} target"
+  # Shown on hover on use-case pages. A short form of the caveat under the catalog mapping table.
+  tooltip: "A target the recipe's gate allows for its own scenario, never an assessed level. Your level depends on your whole operation. This is an approximate crosswalk; see the catalog mapping."
 footer:
   notes:
     licence: Docs CC BY 4.0 · Code Apache-2.0

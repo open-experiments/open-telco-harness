@@ -4,6 +4,7 @@
 // scoping attribute on every element of every card and bloat the home page.
 import StageChip from './StageChip.astro';
 import DepthChip from './DepthChip.astro';
+import TmfChip from './TmfChip.astro';
 import { frontmatter as copy } from '../content/copy.md';
 import { usedTiers, useCasePath, type UseCase } from '../lib/data';
 
@@ -36,7 +37,7 @@ const status = copy.home.gallery.status[useCase.doc_status];
     <span class="eyebrow">{useCase.domain_label}</span>
     <h3>{useCase.title}</h3>
     <span class="summary">{useCase.card.summary}</span>
-    <span class="chips"><StageChip stage={useCase.stage} /><DepthChip depth={useCase.depth} /></span>
+    <span class="chips"><StageChip stage={useCase.stage} /><DepthChip depth={useCase.depth} /><TmfChip level={useCase.tmf_autonomy_level} /></span>
     <ul class="tags">
       {useCase.slot_names.map((name) => <li>{name}</li>)}
     </ul>

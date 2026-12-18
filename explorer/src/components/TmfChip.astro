@@ -1,0 +1,29 @@
+---
+// Static TM Forum level chip: the level the recipe's gate allows, shown as a
+// target, never as an assessed level. With `caveat`, the title carries the
+// short caveat; the use-case page sets it, gallery cards leave it off to stay
+// inside the card byte budget (the chip text still says "target").
+// Monochrome, like the depth chip. Label and caveat live in copy.md.
+// Styles are global and namespaced: the chip repeats on every gallery card.
+import { frontmatter as copy } from '../content/copy.md';
+import { fill, type UseCase } from '../lib/data';
+
+interface Props {
+  level: UseCase['tmf_autonomy_level'];
+  caveat?: boolean;
+}
+
+const { level, caveat = false } = Astro.props;
+---
+<span class="tmf-chip" title={caveat ? copy.tmf_level.tooltip : undefined}>{fill(copy.tmf_level.chip, { n: level })}</span>
+
+<style is:global>
+  .tmf-chip {
+    display: inline-flex; align-items: center;
+    padding: var(--space-xs) var(--space-control-x);
+    background: var(--color-surface-2); color: var(--color-text);
+    border: 1px solid var(--color-border); border-radius: var(--radius-full);
+    font-size: var(--text-label); font-weight: var(--weight-bold);
+    line-height: var(--leading-label);
+  }
+</style>
