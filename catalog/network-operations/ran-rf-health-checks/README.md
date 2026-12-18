@@ -21,7 +21,7 @@ sandbox:
 otel_slots: ["classification", "llm", "safety"]
 autonomy_ceiling: "recommend-with-approval"
 wave: 2
-tmf_an_level_target: 2
+tmf_autonomy_level: 2
 placement_tier: ["regional", "core"]
 one_liner: "Explains RAN and RF health findings that analytical tools compute, and recommends parameter changes to a human approver. Never changes a cell itself. Depends on your performance counters, your own analysis tools, and a retrained Classification head."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09", "PB-10", "PB-11"]

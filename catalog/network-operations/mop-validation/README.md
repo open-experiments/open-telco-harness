@@ -21,7 +21,7 @@ sandbox:
 otel_slots: ["llm", "safety", "embedding", "reranker"]
 autonomy_ceiling: "recommend-with-approval"
 wave: 2
-tmf_an_level_target: 2
+tmf_autonomy_level: 2
 placement_tier: ["regional", "core"]
 one_liner: "Checks each method of procedure (MOP) against inventory, vendor documents, and runbooks, dry-runs it through tools, and recommends approval or rejection to the change approver. Never executes a MOP. Depends on your own MOP-based evaluation against emulated network devices."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09", "PB-10", "PB-11"]

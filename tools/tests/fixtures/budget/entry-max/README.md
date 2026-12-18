@@ -19,7 +19,7 @@ sandbox:
 otel_slots: ["embedding", "reranker", "safety", "decision", "llm", "classification"]
 autonomy_ceiling: "recommend-with-approval"
 wave: 2
-tmf_an_level_target: 2
+tmf_autonomy_level: 2
 placement_tier: ["regional", "core"]
 one_liner: "Triages fictional widget faults and recommends fixes for approval. Depends on retrieval, the decision gate, and read-only widget tools."
 platform_blueprints: ["PB-01", "PB-02", "PB-04", "PB-05", "PB-06", "PB-07"]

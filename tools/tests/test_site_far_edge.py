@@ -248,7 +248,7 @@ def test_change_gate_front_matter():
     assert fm["depth"] == "recipe" and fm["flagship"] is False
     assert fm["otel_slots"] == ["decision"]
     assert fm["autonomy_ceiling"] == "act-within-policy"
-    assert fm["tmf_an_level_target"] == 3
+    assert "tmf_autonomy_level" not in fm  # an idea page carries no TM Forum level
     # No LLM, so no agent loop: the site gate configures and keeps the base sandbox.
     assert fm["sandbox"]["fit"] == "none"
     assert fm["adaptation"]["rung"] == "configure"

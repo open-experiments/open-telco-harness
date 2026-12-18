@@ -20,6 +20,7 @@ sandbox:
 otel_slots: ["llm", "safety"]
 autonomy_ceiling: "inform"
 wave: 2
+tmf_autonomy_level: 1
 placement_tier: ["regional", "core"]
 one_liner: "Answers operations questions about routers and the 5G core by calling read-only tools and citing what each tool returned. Informs only and holds no write tools. Depends on read-only tool manifests and the deny-unless-allowed rule at the tool gateway."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-08", "PB-09", "PB-10", "PB-11"]

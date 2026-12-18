@@ -19,7 +19,6 @@ sandbox:
   why: "Runs YANG validation, NETCONF validate, and Ansible check mode"
 otel_slots: ["embedding", "reranker", "safety", "llm"]
 autonomy_ceiling: "recommend-with-approval"
-tmf_an_level_target: 2
 placement_tier: ["regional", "core"]
 one_liner: "Reviews network automation pull requests and posts a cited review comment with a merge recommendation. Never approves or merges a change itself. Depends on CI checks and dry runs outside the model, human code-owner approval, and the Safety slot."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-11"]

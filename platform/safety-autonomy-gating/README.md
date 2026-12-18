@@ -121,10 +121,12 @@ The check runs on every answer that cites passages or tool results, and on every
 
 | Stage | Autonomy ceiling | Gate outcomes allowed | Who does what | TM Forum target |
 |---|---|---|---|---|
-| Shadow | inform | LOOK only, logged to compare with what people did | People do everything; the system runs beside them | None: the scenario stays at its current level |
+| Shadow | inform | LOOK only, logged to compare with what people did | People do everything; the system runs beside them | Level 0 for documents-only recipes (wave 1), Level 1 for read-only live tools (wave 2); see the [catalog mapping](../../catalog/index.md) |
 | Assist | notify | LOOK and NOTIFY | The system runs triage and sends notes and alerts, sharing routine execution; people analyse, decide, and change the network | Level 1: assisted operation and maintenance |
 | Recommend | recommend-with-approval | LOOK, NOTIFY, and REVIEW | The system analyses and proposes each change; people approve each step; the action layer executes | Level 2: partial autonomous network |
 | Act | act-within-policy, for low-risk classes only | ACT for approved playbooks in low-risk classes; REVIEW for every other class | The system decides and executes within policy; people own the policy and every other class | Level 3: conditional autonomous network |
+
+Each level is a target the recipe's gate allows for its own scenario, never an assessed level. TM Forum applies levels to scenarios and weighs awareness, analysis, decision, execution and intent together. Your level depends on your whole operation, not on this recipe alone. This is an approximate crosswalk.
 
 TM Forum applies levels to scenarios, not whole networks, so each use case and action class gets its own stage. Each level here is a target, never a claim, as the [definitions](../../framework/definitions.md#autonomy-ceiling) page sets out. Level 4 and higher, where the system decides across domains and shares intent, is a later target beyond these blueprints.
 

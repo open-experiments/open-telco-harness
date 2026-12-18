@@ -628,7 +628,7 @@ def test_entry_budget_fixture_is_maximal():
     fm, body = split_doc(ENTRY_MAX)
     assert fm["depth"] == "entry" and fm["flagship"] is False
     assert set(fm["otel_slots"]) == MAX_SLOTS and len(fm["otel_slots"]) == 6
-    assert fm["autonomy_ceiling"] == "recommend-with-approval" and fm["tmf_an_level_target"] == 2
+    assert fm["autonomy_ceiling"] == "recommend-with-approval" and fm["tmf_autonomy_level"] == 2
     need = raw_section(body, "What you need")
     assert len(re.findall(r"^- \[ \] ", need, re.M)) == 12
     assert re.search(r"^- \[ \] Decision engine: ", need, re.M)

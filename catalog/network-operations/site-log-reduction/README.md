@@ -19,6 +19,7 @@ sandbox:
 otel_slots: ["embedding"]
 autonomy_ceiling: "inform"
 wave: 1
+tmf_autonomy_level: 0
 placement_tier: ["far-edge"]
 one_liner: "Groups repeated log lines on the cell-site server and forwards counts, samples, and new-pattern flags instead of every line. Informs only and never changes the network. Depends on the Embedding slot running on CPU at the site."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-08", "PB-09", "PB-10", "PB-11"]

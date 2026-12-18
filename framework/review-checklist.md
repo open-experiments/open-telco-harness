@@ -44,6 +44,7 @@ Run `make lint` from the repo root. Fix every error, and fix or justify every wa
 | AD001 | error | A use case's adaptation field disagrees with its OTel slots (a page with no LLM and no retraining uses the configure rung) |
 | SB001 | error | A use case's sandbox fit disagrees with its agent loop or autonomy ceiling (no loop means none; a loop alone needs no sandbox), or a page with the LLM slot sets `agent_loop: false` without saying why in `sandbox.why` or while a JSON example hands a model tools |
 | WV001 | error | A front-page use case has no `wave`, an idea page carries one, wave 3 does not go with the act-within-policy ceiling, or wave 1 sits on a page whose ceiling is not inform |
+| TM001 | error | A front-page use case has no `tmf_autonomy_level`, or its level differs from the one its wave and autonomy ceiling map to (wave 1 inform 0; wave 2 inform or notify 1; wave 2 recommend-with-approval 2; wave 3 act-within-policy 3) |
 | SB002 | error | What you need has a Sandbox subsection although the sandbox fit is `none`, or lacks one although the fit is not `none` |
 | AS001 | error | Platform page: `agent_school` is empty, but the at-a-glance Agent-school courses cell lacks "None: no agent-school course covers this use case yet"; on a use-case page, Deploy and verify has no Agent-school bullet, the bullet misses a listed course, or the list is empty and the bullet lacks "no agent-school course covers this use case yet" |
 | AS002 | error | An agent-school course number is not in the pinned course list (`tools/bplint/agent-school-courses.yaml`) |

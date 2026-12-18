@@ -19,7 +19,6 @@ sandbox:
   why: "Reads alerts your detectors already raised; the agent runs no code"
 otel_slots: ["classification", "safety", "llm"]
 autonomy_ceiling: "recommend-with-approval"
-tmf_an_level_target: 2
 placement_tier: ["regional", "core"]
 one_liner: "Triages alerts from your security detectors, labels each one with your alert taxonomy, and proposes containment to a human approver. Never detects threats or contains them itself. Depends on independently checked detectors, labelled alerts from your network, and a retrained Classification head."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09", "PB-11"]

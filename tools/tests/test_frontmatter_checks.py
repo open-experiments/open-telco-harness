@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
+from tools.bplint.checks.frontmatter import TMF_LEVELS
 from tools.bplint.cli import load_context, run_doc_checks
 from tools.bplint.markdown import parse_doc
 from tools.tests.conftest import FIXTURES, FIXED_TODAY, REPO_ROOT
@@ -160,6 +161,11 @@ def use_case_fm(**overrides):
     if "wave" not in overrides and not isinstance(fm.get("idea"), dict):
         # The wave that agrees with the ceiling (WV001); idea pages carry none.
         fm["wave"] = WAVE_FOR_CEILING.get(fm.get("autonomy_ceiling"), 2)
+    if "tmf_autonomy_level" not in overrides and not isinstance(fm.get("idea"), dict):
+        # The level that agrees with the wave and ceiling (TM001); idea pages carry none.
+        level = TMF_LEVELS.get((fm.get("wave"), fm.get("autonomy_ceiling")))
+        if level is not None:
+            fm["tmf_autonomy_level"] = level
     if "slot_generations" not in overrides and isinstance(fm.get("placement"), dict):
         # The in-use generation of every placed role (DA007); no placement, no key.
         fm["slot_generations"] = slot_generations_for(fm["placement"])
@@ -992,6 +998,56 @@ def test_wave_1_above_inform_is_wv001_error(tmp_path):
 
 def test_wave_outside_the_enum_is_fm002(tmp_path):
     findings = lint(tmp_path, render(use_case_fm(wave=4), use_case_sections()))
+    assert codes(findings) == ["FM002"]
+
+
+# ---- TM001 ---------------------------------------------------------------
+
+
+def tm001(tmp_path, fm, **kw):
+    return [f for f in lint(tmp_path, render(fm, use_case_sections()), **kw) if f.code == "TM001"]
+
+
+def test_tmf_level_matching_wave_and_ceiling_passes(tmp_path):
+    for (wave, ceiling), level in TMF_LEVELS.items():
+        sandbox = {"fit": "whole-agent", "why": "Acts on fictional widgets"} if wave == 3 else dict(UC_SANDBOX)
+        fm = use_case_fm(autonomy_ceiling=ceiling, wave=wave, sandbox=sandbox, tmf_autonomy_level=level)
+        assert tm001(tmp_path, fm) == [], (wave, ceiling, level)
+
+
+def test_wave_2_review_level_3_is_tm001_error(tmp_path):
+    (finding,) = tm001(tmp_path, use_case_fm(wave=2, tmf_autonomy_level=3))
+    assert finding.severity == "error"
+    assert "maps to level 2; found 3" in finding.message
+
+
+def test_missing_tmf_level_is_tm001_error(tmp_path):
+    (finding,) = tm001(tmp_path, use_case_fm(tmf_autonomy_level=None))
+    assert finding.severity == "error"
+    assert "needs a TM Forum autonomy level" in finding.message
+
+
+def test_wave_1_inform_level_1_is_tm001_error(tmp_path):
+    (finding,) = tm001(tmp_path, use_case_fm(autonomy_ceiling="inform", wave=1, tmf_autonomy_level=1))
+    assert "maps to level 0; found 1" in finding.message
+
+
+def test_wave_2_inform_level_1_passes(tmp_path):
+    assert tm001(tmp_path, use_case_fm(autonomy_ceiling="inform", wave=2, tmf_autonomy_level=1)) == []
+
+
+def test_idea_page_with_or_without_tmf_level_has_no_tm001(tmp_path):
+    for level in (None, 2):
+        text = render(use_case_fm(idea=IDEA, tmf_autonomy_level=level), idea_sections())
+        assert codes(lint(tmp_path, text, name=IDEA_PATH), "TM001") == [], level
+
+
+def test_wave_and_ceiling_mismatch_leaves_tm001_silent(tmp_path):
+    assert tm001(tmp_path, use_case_fm(wave=3, tmf_autonomy_level=None)) == []
+
+
+def test_tmf_level_outside_the_enum_is_fm002(tmp_path):
+    findings = lint(tmp_path, render(use_case_fm(tmf_autonomy_level=4), use_case_sections()))
     assert codes(findings) == ["FM002"]
 
 

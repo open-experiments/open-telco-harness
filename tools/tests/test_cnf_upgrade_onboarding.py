@@ -138,7 +138,7 @@ def test_cnf_front_matter():
     assert fm["depth"] == "recipe" and fm["flagship"] is False
     assert fm["otel_slots"] == ["llm", "decision", "safety", "classification", "embedding", "reranker"]
     assert fm["autonomy_ceiling"] == "act-within-policy"
-    assert fm["tmf_an_level_target"] == 3
+    assert fm["tmf_autonomy_level"] == 3
     assert fm["placement_tier"] == ["regional", "core"]
     placement = fm["placement"]
     assert placement["far-edge"]["runs"] == []
@@ -420,7 +420,7 @@ def test_onboarding_spec():
     assert set(fm["otel_slots"]) == {"llm", "embedding", "reranker", "safety"}
     assert len(fm["otel_slots"]) == 4
     assert fm["autonomy_ceiling"] == "inform"
-    assert "tmf_an_level_target" not in fm
+    assert fm["tmf_autonomy_level"] == 0  # wave 1, inform (TM001)
     placement = fm["placement"]
     assert placement["far-edge"]["runs"] == []
     assert set(placement["regional"]["runs"]) == {"embedding", "reranker", "safety"}

@@ -29,6 +29,11 @@ network).
 WV001: a front-page use case (not an idea) needs `wave`; an idea page must
 not carry it; wave 3 if and only if the ceiling is act-within-policy; wave 1
 needs the inform ceiling.
+TM001: a front-page use case needs `tmf_autonomy_level`, and it must equal the
+level that its wave and autonomy ceiling map to in TMF_LEVELS (wave 1 inform 0;
+wave 2 inform or notify 1; wave 2 recommend-with-approval 2; wave 3
+act-within-policy 3). An idea page may omit it. A wave and ceiling pair outside
+the map is already a WV001 error, so TM001 stays silent there.
 IDEA001: a page under catalog/ideas/ needs an idea object, an idea object is
 allowed only there, and an idea page is never a flagship. The generated idea
 block (banner, why it's an idea, what would promote it) sits in the closing
@@ -393,6 +398,40 @@ def _wave_findings(doc, fm, ctx) -> list[Finding]:
     return [Finding(doc.path, line, 1, "error", "WV001", f"$.wave: {text}") for text in out]
 
 
+# TM Forum autonomy level per (wave, autonomy ceiling): a target, never a claim.
+# Source: TM Forum Autonomous Networks whitepaper (2019), p.7.
+TMF_LEVELS = {
+    (1, "inform"): 0,
+    (2, "inform"): 1,
+    (2, "notify"): 1,
+    (2, "recommend-with-approval"): 2,
+    (3, "act-within-policy"): 3,
+}
+
+
+def _tmf_findings(doc, fm, ctx) -> list[Finding]:
+    """TM001: a front-page page's TM Forum level matches its wave and autonomy ceiling."""
+    if is_idea(fm):
+        return []
+    want = TMF_LEVELS.get((fm.get("wave"), fm.get("autonomy_ceiling")))
+    if want is None:
+        return []  # WV001 reports the wave and ceiling pair
+    level = fm.get("tmf_autonomy_level")
+    if level is None:
+        text = (
+            f"$.tmf_autonomy_level: a front-page use case needs a TM Forum autonomy level; "
+            f"wave {fm['wave']} with ceiling '{fm['autonomy_ceiling']}' maps to {want}"
+        )
+        return [Finding(doc.path, _key_line(doc, "id"), 1, "error", "TM001", text)]
+    if level != want:
+        text = (
+            f"$.tmf_autonomy_level: wave {fm['wave']} with ceiling '{fm['autonomy_ceiling']}' "
+            f"maps to level {want}; found {level}"
+        )
+        return [Finding(doc.path, _key_line(doc, "tmf_autonomy_level"), 1, "error", "TM001", text)]
+    return []
+
+
 IDEAS_PREFIX = f"catalog/{IDEAS_DIR}/"
 
 
@@ -544,6 +583,7 @@ def check(doc, ctx) -> list[Finding]:
         out.extend(_sandbox_findings(doc, fm))
         out.extend(_idea_findings(doc, fm, ctx))
         out.extend(_wave_findings(doc, fm, ctx))
+        out.extend(_tmf_findings(doc, fm, ctx))
     if not out:
         out.extend(_course_findings(doc, fm))
     return out

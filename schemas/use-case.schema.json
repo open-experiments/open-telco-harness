@@ -118,11 +118,9 @@
       "description": "Adoption wave: 1 read-only, 2 advisory with live tools, 3 governed ACT on low-risk classes; front-page use cases only. bplint WV001 checks it against autonomy_ceiling.",
       "enum": [1, 2, 3]
     },
-    "tmf_an_level_target": {
-      "description": "A target, never a claim.",
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 5
+    "tmf_autonomy_level": {
+      "description": "TM Forum autonomous network level the recipe's gate allows for its own scenario: a target, never a claim. Required on front-page use cases; bplint TM001 derives it from wave and autonomy_ceiling.",
+      "enum": [0, 1, 2, 3]
     },
     "placement_tier": {
       "type": "array",

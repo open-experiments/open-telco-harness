@@ -35,6 +35,8 @@ from pathlib import Path
 
 import pytest
 
+from tools.bplint.checks.frontmatter import TMF_LEVELS
+from tools.bplint.ideas import is_idea
 from tools.guards.patterns import PLANNING_ID_RE
 from tools.tests.conftest import REPO_ROOT
 from tools.tests.test_open_source_framing import STANDARD_LINE
@@ -125,7 +127,8 @@ EXPECTED_USE_CASE_PAGES: dict[str, str] = {
     "network-operations/site-log-reduction": "UC-OPS-10",
 }
 
-# The fixed values of each catalog entry ({"<domain>/<slug>": spec}). The spec
+# The fixed values of each catalog entry ({"<domain>/<slug>": spec}). "tmf" is the
+# tmf_autonomy_level (TM001); idea pages carry none (None). The spec
 # test checks every listed page that exists, so a row can land before its page.
 ENTRY_SPECS: dict[str, dict] = {
     "ideas/spec-summarisation": {
@@ -140,7 +143,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-KNOW-03",
         "slots": {"embedding", "reranker", "safety", "llm"},
         "ceiling": "inform",
-        "tmf": None,
+        "tmf": 0,
         "agent_school": [402],
         "goal": "answer",
     },
@@ -156,7 +159,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-SW-02",
         "slots": {"embedding", "reranker", "safety", "llm"},
         "ceiling": "recommend-with-approval",
-        "tmf": 2,
+        "tmf": None,
         "agent_school": [301],
         "goal": "change",
     },
@@ -172,7 +175,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-OPS-02",
         "slots": {"embedding", "reranker", "safety", "classification", "llm"},
         "ceiling": "inform",
-        "tmf": None,
+        "tmf": 1,
         "agent_school": [201],
         "goal": "incidents",
     },
@@ -204,7 +207,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-OPS-10",
         "slots": {"embedding"},
         "ceiling": "inform",
-        "tmf": None,
+        "tmf": 0,
         "agent_school": [],
         "goal": "incidents",
         "tiers": ["far-edge"],
@@ -214,7 +217,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-AGOPS-02",
         "slots": {"llm", "safety"},
         "ceiling": "inform",
-        "tmf": None,
+        "tmf": 1,
         "agent_school": [101, 401],
         "goal": "incidents",
     },
@@ -222,7 +225,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-SEC-01",
         "slots": {"classification", "safety", "llm"},
         "ceiling": "recommend-with-approval",
-        "tmf": 2,
+        "tmf": None,
         "agent_school": [],
         "goal": "secure",
     },
@@ -238,7 +241,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-SEC-03",
         "slots": {"llm", "embedding", "reranker", "safety"},
         "ceiling": "inform",
-        "tmf": None,
+        "tmf": 0,
         "agent_school": [],
         "goal": "secure",
     },
@@ -254,7 +257,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-BIZ-01",
         "slots": {"llm", "safety"},
         "ceiling": "recommend-with-approval",
-        "tmf": 2,
+        "tmf": None,
         "agent_school": [202],
         "goal": "customers",
     },
@@ -262,7 +265,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-BIZ-02",
         "slots": {"llm", "safety", "decision"},
         "ceiling": "recommend-with-approval",
-        "tmf": 2,
+        "tmf": None,
         "agent_school": [202],
         "goal": "customers",
     },
@@ -270,7 +273,7 @@ ENTRY_SPECS: dict[str, dict] = {
         "id": "UC-RES-01",
         "slots": {"classification", "llm", "safety"},
         "ceiling": "recommend-with-approval",
-        "tmf": 2,
+        "tmf": None,
         "agent_school": [201],
         "goal": "incidents",
     },
@@ -432,16 +435,15 @@ def gate_rule_sentences() -> list[str]:
     return re.split(r"(?<=[.!?])\s+", text.strip())[:2]
 
 
-def stage_targets() -> dict[str, str | None]:
-    """Autonomy ceiling -> "Level N", or None where the scenario keeps its level."""
+def stage_targets() -> dict[str, tuple[int, ...]]:
+    """Autonomy ceiling -> the TM Forum levels its stage row names (Shadow names two, by wave)."""
     table = table_with_header(GATING, "Reference design", STAGE_HEADER)
     ceiling = STAGE_HEADER.index("Autonomy ceiling")
     target = STAGE_HEADER.index("TM Forum target")
-    out: dict[str, str | None] = {}
+    out: dict[str, tuple[int, ...]] = {}
     for row in table[1:]:
         key = row[ceiling].split(",")[0].strip()
-        m = re.search(r"\bLevel \d\b", row[target])
-        out[key] = m.group(0) if m else None
+        out[key] = tuple(int(n) for n in re.findall(r"\bLevel (\d)\b", row[target]))
     return out
 
 
@@ -1037,7 +1039,7 @@ def test_entry_front_matter_matches_spec(key):
     assert fm.get("flagship") is False
     assert set(fm.get("otel_slots") or []) == spec["slots"]
     assert fm.get("autonomy_ceiling") == spec["ceiling"]
-    assert fm.get("tmf_an_level_target") == spec["tmf"]
+    assert fm.get("tmf_autonomy_level") == spec["tmf"]
     assert (fm.get("agent_school") or []) == spec["agent_school"]
     assert (fm.get("card") or {}).get("goal") == spec["goal"]
     assert fm.get("placement_tier") == spec.get("tiers", ["regional", "core"])
@@ -1222,10 +1224,10 @@ def test_sync_deny_unless_allowed_row_present():
 
 def test_sync_stage_table_present():
     assert stage_targets() == {
-        "inform": None,
-        "notify": "Level 1",
-        "recommend-with-approval": "Level 2",
-        "act-within-policy": "Level 3",
+        "inform": (0, 1),
+        "notify": (1,),
+        "recommend-with-approval": (2,),
+        "act-within-policy": (3,),
     }
 
 
@@ -1376,15 +1378,17 @@ def test_sync_raci_rows_match_platform(path):
 
 @PAGES
 def test_sync_stage_tmf_mapping(path):
+    """The TM Forum level follows wave and ceiling (TM001); PB-06's stage table agrees."""
     fm = front_matter(path) or {}
-    targets = stage_targets()
     ceiling = fm.get("autonomy_ceiling")
-    assert ceiling in targets, ceiling
-    target = targets[ceiling]
-    if target is None:
-        assert "tmf_an_level_target" not in fm
-    else:
-        assert fm.get("tmf_an_level_target") == int(target.split()[1]), (ceiling, target)
+    if is_idea(fm):
+        # Idea pages are off the front page and carry no TM Forum level.
+        assert "tmf_autonomy_level" not in fm
+        return
+    level = fm["tmf_autonomy_level"]
+    assert level == TMF_LEVELS[(fm["wave"], ceiling)], (fm["wave"], ceiling, level)
+    # PB-06's stage row names the same level (Shadow names Level 0 and Level 1, by wave).
+    assert level in stage_targets()[ceiling], (ceiling, level)
 
 
 @PAGES
@@ -1495,7 +1499,7 @@ def test_knowledge_slots():
     # Decision makes no call on an inform page, so a rule table picks the LLM size.
     assert set(fm.get("otel_slots", [])) == {"embedding", "reranker", "safety", "llm"}
     assert fm.get("autonomy_ceiling") == "inform"
-    assert "tmf_an_level_target" not in fm
+    assert fm.get("tmf_autonomy_level") == TMF_LEVELS[(fm.get("wave"), "inform")]
 
 
 def test_knowledge_mermaid_abstain_and_size_routing():
@@ -1967,7 +1971,7 @@ def test_core_rca_front_matter():
     assert fm.get("flagship") is False
     assert set(fm.get("otel_slots") or []) == CORE_RCA_SLOTS
     assert fm.get("autonomy_ceiling") == "recommend-with-approval"
-    assert fm.get("tmf_an_level_target") == 2
+    assert fm.get("tmf_autonomy_level") == 2
     assert fm.get("agent_school") == [101, 201, 402]
     assert fm.get("platform_blueprints") == [f"PB-{n:02d}" for n in range(1, 12)]
     assert (fm.get("placement") or {}).get("far-edge", {}).get("runs") == []
@@ -2058,7 +2062,7 @@ def test_energy_front_matter():
     assert fm.get("flagship") is False
     assert set(fm.get("otel_slots") or []) == ENERGY_SLOTS
     assert fm.get("autonomy_ceiling") == "act-within-policy"
-    assert fm.get("tmf_an_level_target") == 3
+    assert fm.get("tmf_autonomy_level") == 3
     assert fm.get("agent_school") == [302]
     assert (fm.get("card") or {}).get("goal") == "sla-energy"
     placement = fm.get("placement") or {}
@@ -2217,7 +2221,7 @@ def test_slice_front_matter():
     assert fm.get("flagship") is False
     assert set(fm.get("otel_slots") or []) == SLICE_SLOTS
     assert fm.get("autonomy_ceiling") == "recommend-with-approval"
-    assert fm.get("tmf_an_level_target") == 2
+    assert fm.get("tmf_autonomy_level") == 2
     assert fm.get("agent_school") == [301]
     assert (fm.get("card") or {}).get("goal") == "sla-energy"
     assert fm.get("platform_blueprints") == [f"PB-{n:02d}" for n in range(1, 12)]
@@ -2330,7 +2334,7 @@ def test_mop_front_matter():
     assert fm.get("flagship") is False
     assert set(fm.get("otel_slots") or []) == MOP_SLOTS
     assert fm.get("autonomy_ceiling") == "recommend-with-approval"
-    assert fm.get("tmf_an_level_target") == 2
+    assert fm.get("tmf_autonomy_level") == 2
     assert fm.get("agent_school") == [301, 401]
     assert (fm.get("card") or {}).get("goal") == "change"
     assert fm.get("platform_blueprints") == [f"PB-{n:02d}" for n in range(1, 12)]

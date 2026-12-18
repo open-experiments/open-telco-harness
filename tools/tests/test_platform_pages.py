@@ -538,7 +538,7 @@ def test_integration_camara_consent_source_is_issue_347():
 GATING = REPO_ROOT / "platform/safety-autonomy-gating/README.md"
 STAGE_HEADER = ["Stage", "Autonomy ceiling", "Gate outcomes allowed", "Who does what", "TM Forum target"]
 STAGE_TARGETS = {
-    "Shadow": "current level",
+    "Shadow": "Level 0 for documents-only recipes (wave 1), Level 1 for read-only live tools (wave 2)",
     "Assist": "Level 1",
     "Recommend": "Level 2",
     "Act": "Level 3",
@@ -560,6 +560,13 @@ def test_gating_stage_table():
     col = STAGE_HEADER.index("TM Forum target")
     for row in rows:
         assert STAGE_TARGETS[row[0]] in row[col], row
+    # The approximate-crosswalk caveat sits under the stage table.
+    design = section_text(GATING, "Reference design")
+    start = design.index("### Staged autonomy")
+    end = design.find("\n### ", start + 1)
+    stage = design[start : end if end != -1 else len(design)]
+    assert "This is an approximate crosswalk." in stage
+    assert "](../../catalog/index.md" in stage
 
 
 def test_gating_controls_table():

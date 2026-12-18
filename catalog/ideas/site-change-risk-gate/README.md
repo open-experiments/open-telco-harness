@@ -18,7 +18,6 @@ sandbox:
   why: "No agent loop; the workflow runs no code from a model"
 otel_slots: ["decision"]
 autonomy_ceiling: "act-within-policy"
-tmf_an_level_target: 3
 placement_tier: ["far-edge"]
 one_liner: "Checks live site state before a change lands on a cell site and holds risky changes. Acts within policy only on policy changes you class as non-restarting, once that stage is earned; OS and firmware upgrades always need approval. Depends on the Decision slot on CPU at the site and the Decision gate."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09", "PB-10", "PB-11"]

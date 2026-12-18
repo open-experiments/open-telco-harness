@@ -18,7 +18,6 @@ sandbox:
   why: "Reads churn scores your own model computes; the agent runs no code"
 otel_slots: ["llm", "safety"]
 autonomy_ceiling: "recommend-with-approval"
-tmf_an_level_target: 2
 placement_tier: ["regional", "core"]
 one_liner: "Explains the churn score your own model computes for a customer, and proposes retention offers for approval. Never scores churn itself. Depends on your churn model, called as a tool, and your customer records."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-10", "PB-11"]

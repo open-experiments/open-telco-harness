@@ -19,7 +19,7 @@ sandbox:  # required; none | execution | whole-agent, the sandbox layer on top o
 otel_slots: ["llm", "safety"]  # llm | embedding | reranker | safety | decision | classification
 autonomy_ceiling: "recommend-with-approval"  # inform | notify | recommend-with-approval | act-within-policy
 wave: 2  # 1 read-only, 2 advisory with live tools, 3 governed ACT on low-risk classes; front-page recipes only (leave it off idea pages); bplint WV001: wave 3 if and only if act-within-policy, wave 1 needs inform
-tmf_an_level_target: 2  # optional; 0-5; a target, never a claim
+tmf_autonomy_level: 2  # required on front-page recipes; bplint TM001 derives it from wave and autonomy_ceiling; a target, never a claim
 placement_tier: ["regional"]  # far-edge | regional | core
 one_liner: "Recommends fixes with human approval. Needs a tool-calling LLM slot."  # what the use case does, its autonomy ceiling in words, then its main dependency
 platform_blueprints: ["PB-04"]  # PB-<nn> ids this use case depends on

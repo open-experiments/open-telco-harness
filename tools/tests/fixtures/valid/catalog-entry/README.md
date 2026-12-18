@@ -18,6 +18,7 @@ sandbox:
 otel_slots: ["llm"]
 autonomy_ceiling: "inform"
 wave: 1
+tmf_autonomy_level: 0
 placement_tier: ["core"]
 one_liner: "Answers fictional widget questions and only informs. Needs an LLM slot."
 platform_blueprints: ["PB-99"]

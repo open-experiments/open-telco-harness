@@ -19,6 +19,7 @@ sandbox:
 otel_slots: ["llm", "safety", "decision"]
 autonomy_ceiling: "recommend-with-approval"
 wave: 2
+tmf_autonomy_level: 2
 placement_tier: ["regional"]
 one_liner: "Drafts fictional triage labels with human approval. Needs a tool-calling LLM slot."
 platform_blueprints: ["PB-99"]

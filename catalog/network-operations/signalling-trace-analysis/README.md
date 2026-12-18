@@ -20,6 +20,7 @@ sandbox:
 otel_slots: ["embedding", "reranker", "safety", "classification", "llm"]
 autonomy_ceiling: "inform"
 wave: 2
+tmf_autonomy_level: 1
 placement_tier: ["regional", "core"]
 one_liner: "Explains failed procedures in 5G and LTE signalling traces and cites the decoded messages and 3GPP clauses. Informs only. Depends on parser tools that decode each message, labelled traces from your network, and a retrained Classification head."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-08", "PB-09", "PB-10", "PB-11"]

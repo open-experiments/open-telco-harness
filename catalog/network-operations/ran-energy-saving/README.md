@@ -21,7 +21,7 @@ sandbox:
 otel_slots: ["llm", "decision", "safety"]
 autonomy_ceiling: "act-within-policy"
 wave: 3
-tmf_an_level_target: 3
+tmf_autonomy_level: 3
 placement_tier: ["regional", "core"]
 one_liner: "Gates the energy-saving windows your planner, SON, or vendor energy feature proposes for capacity booster cells. Checks each cell group against one simulation, reports the result, and acts within policy only on fully overlaid booster cells, once that stage is earned; it never switches off a coverage cell."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-09", "PB-10", "PB-11"]

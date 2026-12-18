@@ -19,7 +19,6 @@ sandbox:
   why: "Reasons from KPI counters you already hold; the agent runs no code"
 otel_slots: ["classification", "llm", "safety"]
 autonomy_ceiling: "recommend-with-approval"
-tmf_an_level_target: 2
 placement_tier: ["regional", "core"]
 one_liner: "Reasons from a detected KPI degradation to its likely root cause, and recommends parameter changes to a human approver. Never changes the network itself. Depends on your KPI data, a retrained Classification head, and your own evaluation set."
 platform_blueprints: ["PB-01", "PB-02", "PB-03", "PB-04", "PB-05", "PB-06", "PB-07", "PB-08", "PB-11"]
