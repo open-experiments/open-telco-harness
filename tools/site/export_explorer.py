@@ -120,6 +120,8 @@ DOMAIN_LABELS = {
 
 # Adoption waves in order; the chip labels live in explorer copy (home.gallery.filters.waves).
 WAVES = (1, 2, 3)
+# TM Forum autonomous network level the recipe's gate allows: a target, never a claim.
+TMF_LEVELS = (0, 1, 2, 3)
 
 # Recipe depth labels, shared with the Recipes overview (render_catalog imports them).
 DEPTH_LABELS = {"recipe": "Full recipe", "entry": "Catalog entry"}
@@ -973,6 +975,9 @@ def _use_case(path: Path, repo_root: Path, data: dict) -> dict | None:
         raise SystemExit(f"{rel}: autonomy_ceiling {fm['autonomy_ceiling']} has no stage label")
     if fm.get("wave") not in WAVES:
         raise SystemExit(f"{rel}: wave {fm.get('wave')!r} must be 1, 2, or 3")
+    tmf_level = fm.get("tmf_autonomy_level")
+    if type(tmf_level) is not int or tmf_level not in TMF_LEVELS:  # bool and float never pass
+        raise SystemExit(f"{rel}: tmf_autonomy_level {tmf_level!r} must be 0, 1, 2, or 3")
     adaptation = _adaptation(fm["adaptation"], rel)
     sandbox = _sandbox(fm["sandbox"], rel)
     placement = fm["placement"]
@@ -1029,6 +1034,7 @@ def _use_case(path: Path, repo_root: Path, data: dict) -> dict | None:
         "goal": goal,
         "depth": {"id": fm["depth"], "label": DEPTH_LABELS[fm["depth"]]},
         "wave": fm["wave"],
+        "tmf_autonomy_level": fm["tmf_autonomy_level"],
         "adaptation": adaptation,
         "sandbox": sandbox,
         "try_it_url": data["try_it"].get(fm["id"]),

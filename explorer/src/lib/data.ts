@@ -189,6 +189,8 @@ export interface UseCase {
   depth: Depth;
   /** Adoption wave: 1 read-only, 2 advisory with live tools, 3 governed action. */
   wave: Wave;
+  /** TM Forum autonomous network level the recipe's gate allows: a target, never a claim. */
+  tmf_autonomy_level: 0 | 1 | 2 | 3;
   adaptation: Adaptation;
   sandbox: Sandbox;
   try_it_url: string | null;
