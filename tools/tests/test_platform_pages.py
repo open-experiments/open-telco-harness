@@ -552,6 +552,13 @@ CONTROLS = (
 )
 
 
+def test_gating_decision_state_rule():
+    rules = body(GATING).split("### Gate rules", 1)[1].split("\n### ", 1)[0]
+    for want in ("own reads", "typed fields only", "alarmed resource", "never go to Decision",
+                 "../../architecture/decision-gate.md#decision-state"):
+        assert want in rules, want
+
+
 def test_gating_stage_table():
     table = table_with_header(GATING, "Reference design", STAGE_HEADER)
     assert table[0] == STAGE_HEADER

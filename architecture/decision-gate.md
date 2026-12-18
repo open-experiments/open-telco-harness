@@ -46,12 +46,23 @@ Any component can be replaced. The Red Hat products named here show one way to b
 
 1. The agent, an OTel LLM, has read tools, notify tools from the assist stage on, and one action-request tool. It can never execute changes.
 2. The gate job, an Ansible job template, fetches the evidence the request references from the evidence store by tool call id, checks each hash, and sends it to the Safety slot. A missing record, a hash mismatch, or an abstain is STOP plus a notification to the incident or ticket.
-3. The OTel Decision model labels the request as LOOK, NOTIFY, REVIEW, ACT, or STOP, unless the [skip table](#when-the-gate-skips-the-decision-call) already decides.
+3. The OTel Decision model labels the request as LOOK, NOTIFY, REVIEW, ACT, or STOP, unless the [skip table](#when-the-gate-skips-the-decision-call) already decides. The gate job builds the [Decision State](#decision-state) it sends from its own reads, as typed fields only.
 4. AAP, the automation layer, follows the outcome: it executes, routes REVIEW to a human, or blocks. It then verifies and audits.
 
 Ansible Automation Platform (AAP) is the only part of this design that holds write credentials.
 
 An evidence writer the operator builds on the MCP gateway's response path writes each tool result to the evidence store at call time, with its call id, correlation id, and SHA-256. The agent never writes it. The gate job resolves every call id in `evidence_bundle.tool_results` and builds the Safety contexts only from the stored typed fields. A record from another correlation id also counts as an abstain. The `observed` notes the agent writes are context for the approver and never go to Safety. The [action intake contract](../platform/integration/README.md#aap-action-intake) gives the full rule.
+
+### Decision state
+
+The gate job builds the Decision State from its own reads of the systems of record, never from the agent's request. The State holds typed fields only, as the Decision State schema (`schemas/decision-state.schema.json` in this repository) defines, with no free text, call ids, or hashes.
+
+1. The gate job reads the trigger alarm the intake recorded for the investigation. An alarm id in the agent's request is never used.
+2. It looks up recent changes and open tickets by the alarmed resource in that alarm, so an agent can't hide a change by leaving it out. An agent-supplied change or ticket is only cross-checked, and a difference goes to the approver and the audit record.
+3. It derives `cause_class` from the alarm's probable cause and alarm type with a rule table the operator versions with the policy. No model sets it.
+4. From the request, it keeps only the capability and parameters, each checked against the capability register.
+
+The agent's `observed` notes and summaries are context for the approver and never go to Decision or Safety. A failed read, a missing field, or a State that fails its schema is STOP. More than one matching change on the alarmed resource is STOP too.
 
 Safety abstains when its output is empty or starts with one of the abstain phrases its card was trained on, such as "I do not have enough information based on the provided context to answer your question." Any other output means the evidence suffices. A non-200 response, a timeout, or a prompt over the card's trained length also counts as an abstain, so the check fails closed. Safety's own wording is never parsed or shown.
 

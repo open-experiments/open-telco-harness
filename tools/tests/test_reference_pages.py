@@ -698,6 +698,16 @@ def test_gate_links_schema():
     assert GATE_SCHEMA_URL in body(GATE)
 
 
+def test_gate_decision_state_rule():
+    """The gate builds the State from its own reads; agent prose never reaches Decision."""
+    text = body(GATE)
+    assert "### Decision state" in text
+    for want in ("decision-state.schema.json", "alarmed resource", "never go to Decision",
+                 "typed fields only", "`cause_class`", "rule table", "STOP"):
+        assert want in text, want
+    assert (REPO_ROOT / "schemas/decision-state.schema.json").is_file()
+
+
 # ---------- adaptation ladder ----------
 
 LADDER = REPO_ROOT / "architecture/adaptation-ladder.md"

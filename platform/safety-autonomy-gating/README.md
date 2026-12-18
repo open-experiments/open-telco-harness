@@ -134,14 +134,16 @@ A confirmed false ACT drops the use case and its action class back one stage, an
 
 ### Gate rules
 
-The outcome is the lower of the model label and the policy ceiling for the capability and risk class, so it never exceeds either. A STOP label forces STOP at every stage. The gate call in action orchestration is authoritative and the agent's label is advisory, so a prompt-injected agent can't skip the gate. The [policy table](../../architecture/decision-gate.md#policy-table) on the decision gate page says who acts and what runs for each label.
+The outcome is the lower of the model label and the policy ceiling for the capability and risk class, so it never exceeds either. A STOP label forces STOP at every stage. The gate call in action orchestration is authoritative and the agent's label is advisory, so a prompt-injected agent can't skip the gate. The [policy table](../../architecture/decision-gate.md#policy-table) says who acts and what runs for each label.
 
 The Decision readout depends on the generation the setup runs, and both fail closed:
 
 - **Decision 2.5:** take the most probable label if its confidence is at or above the confidence floor. Otherwise, or on a missing or malformed response or a non-200 status, the outcome is STOP.
 - **Decision 2.0**, kept for mixed estates: a token counts as an option only if, after stripping whitespace, it is exactly one uppercase letter. Count a missing letter as 0 and rescale the option letters to sum to 1. If the summed option-letter mass is below the label-mass floor, the outcome is STOP.
 
-The gate recomputes the most probable label itself and breaks ties STOP first, as [Reading the label](../../architecture/decision-gate.md#reading-the-label) sets out. You calibrate each floor on your golden set with the [evaluation method](../evaluation-acceptance/README.md#false-act-method). This page gives no number.
+The gate builds the [Decision State](../../architecture/decision-gate.md#decision-state) from its own reads, as typed fields only, and looks up changes and tickets by the alarmed resource. Agent notes never go to Decision or Safety.
+
+The gate recomputes the most probable label itself and breaks ties STOP first ([Reading the label](../../architecture/decision-gate.md#reading-the-label)). You calibrate each floor on your golden set with the [evaluation method](../evaluation-acceptance/README.md#false-act-method). This page gives no number.
 
 A Safety abstain on an action proposal is STOP plus a notification to the incident or ticket that lists the missing evidence, so a person can take over. The proposal never reaches the Decision call. A Safety abstain on an answer means the assistant abstains and lists what evidence is missing. Rules decide many requests without the Decision model, as the [skip table](../../architecture/decision-gate.md#when-the-gate-skips-the-decision-call) sets out.
 
