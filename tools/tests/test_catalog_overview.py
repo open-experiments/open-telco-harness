@@ -360,10 +360,40 @@ def test_adoption_waves_section():
     wave_block = text.index("<!-- generated:catalog-by-wave start -->")
     domain_block = text.index("<!-- generated:catalog-by-domain start -->")
     assert 0 <= heading < wave_block < domain_block
-    part = text[heading:wave_block]
+    part = text[heading:wave_block].split("\n### ")[0]  # the waves table, before the TM Forum H3
     assert WAVE_HEADER in part
     rows = [ln for ln in part.splitlines() if ln.startswith("| ") and ln != WAVE_HEADER]
     assert [r.split("|")[1].strip()[:2] for r in rows] == ["1.", "2.", "3."], rows
+
+
+TMF_HEADER = "| Wave | Gate level (autonomy ceiling) | `tmf_autonomy_level` | What the system does |"
+TMF_SOURCE = "https://www.tmforum.org/wp-content/uploads/2019/05/22553-Autonomous-Networks-whitepaper.pdf"
+
+
+def test_tmf_mapping_table():
+    """The hand-written TM Forum mapping sits under Adoption waves, outside the generated blocks."""
+    from tools.bplint.checks.frontmatter import TMF_LEVELS
+
+    text = OVERVIEW.read_text(encoding="utf-8")
+    heading = text.index("\n## Adoption waves\n")
+    h3 = text.index("\n### TM Forum autonomy levels\n")
+    wave_block = text.index("<!-- generated:catalog-by-wave start -->")
+    assert heading < h3 < wave_block
+    part = text[h3:wave_block]
+    assert TMF_HEADER in part
+    rows = [ln for ln in part.splitlines() if ln.startswith("| ") and ln != TMF_HEADER]
+    mapped = {}
+    for row in rows:
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        wave = int(cells[0].split(".")[0])
+        ceiling = re.search(r"\(([a-z-]+)\)", cells[1]).group(1)
+        mapped[(wave, ceiling)] = int(cells[2])
+    assert mapped == TMF_LEVELS
+    assert len(rows) == 5
+    assert "This is an approximate crosswalk." in part
+    assert TMF_SOURCE in part
+    for ref in ("IG1252", "IG1218", "IG1230"):
+        assert ref not in text, ref
 
 
 def test_wave_block_matches_front_matter():

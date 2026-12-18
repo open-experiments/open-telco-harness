@@ -35,6 +35,20 @@ Start with read-only recipes, then add live tools, and let an agent act only onc
 | 2. Advisory with live tools | Read-only tools return live data, and any proposed change goes to a person for review | Read-only tool contracts, tool governance at the gateway, and approval ceilings |
 | 3. Governed action on low-risk classes | The agent acts within policy on low-risk action classes once it has earned that | Action classes, an automation intake with rollback, and the evidence that earns action |
 
+### TM Forum autonomy levels
+
+Each recipe's `tmf_autonomy_level` follows from its wave and gate level.
+
+| Wave | Gate level (autonomy ceiling) | `tmf_autonomy_level` | What the system does |
+|---|---|---|---|
+| 1. Read-only | Shadow (inform) | 0 | People do every dynamic task; the system answers from documents and changes nothing |
+| 2. Advisory with live tools | Shadow (inform) | 1 | The system runs repetitive read-only sub-tasks, such as live tool reads; people do the rest |
+| 2. Advisory with live tools | Assist (notify) | 1 | The system runs repetitive sub-tasks and sends notes; people analyse, decide, and act |
+| 2. Advisory with live tools | Recommend (recommend-with-approval) | 2 | The system executes approved steps; people decide each one |
+| 3. Governed action on low-risk classes | Act (act-within-policy) | 3 | The system decides and acts for selected low-risk classes; people own the policy |
+
+Each level is a target the recipe's gate allows for its own scenario, never an assessed level. TM Forum applies levels to scenarios and weighs awareness, analysis, decision, execution and intent together. Your level depends on your whole operation, not on this recipe alone. This is an approximate crosswalk. Source: [TM Forum Autonomous Networks whitepaper](https://www.tmforum.org/wp-content/uploads/2019/05/22553-Autonomous-Networks-whitepaper.pdf) (2019), p.7.
+
 <!-- generated:catalog-by-wave start -->
 
 ### Wave 1: Read-only

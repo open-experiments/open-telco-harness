@@ -121,7 +121,7 @@ The check runs on every answer that cites passages or tool results, and on every
 
 | Stage | Autonomy ceiling | Gate outcomes allowed | Who does what | TM Forum target |
 |---|---|---|---|---|
-| Shadow | inform | LOOK only, logged to compare with what people did | People do everything; the system runs beside them | Level 0 for documents-only recipes (wave 1), Level 1 for read-only live tools (wave 2); see the [catalog mapping](../../catalog/index.md) |
+| Shadow | inform | LOOK only, logged to compare with what people did | People do everything; the system runs beside them | Level 0 for documents-only recipes (wave 1), Level 1 for read-only live tools (wave 2); see the [catalog mapping](../../catalog/index.md#tm-forum-autonomy-levels) |
 | Assist | notify | LOOK and NOTIFY | The system runs triage and sends notes and alerts, sharing routine execution; people analyse, decide, and change the network | Level 1: assisted operation and maintenance |
 | Recommend | recommend-with-approval | LOOK, NOTIFY, and REVIEW | The system analyses and proposes each change; people approve each step; the action layer executes | Level 2: partial autonomous network |
 | Act | act-within-policy, for low-risk classes only | ACT for approved playbooks in low-risk classes; REVIEW for every other class | The system decides and executes within policy; people own the policy and every other class | Level 3: conditional autonomous network |
